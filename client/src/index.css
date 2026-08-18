@@ -382,10 +382,14 @@ button:hover .avatar-mask { opacity: 1 !important; }
 .bubble.bubble-voice { padding: 6px 10px; }
 /* 微信样式语音条：按时长变宽的绿色长条 + 声波图标 + 时长数字 */
 .voice-bubble { display: flex; align-items: center; gap: 6px; min-width: 56px; padding: 2px 0; }
-.voice-play { width: 22px; height: 22px; border-radius: 50%; border: none; cursor: pointer; background: transparent; color: inherit; display: grid; place-items: center; flex-shrink: 0; padding: 0; }
+.voice-play { width: 24px; height: 24px; border-radius: 50%; border: none; cursor: pointer; background: transparent; color: #07c160; display: grid; place-items: center; flex-shrink: 0; padding: 0; }
 .voice-play svg { display: block; }
-.voice-bubble.playing .voice-play { color: #07c160; }
-.voice-dur { font-size: 15px; font-weight: 500; white-space: nowrap; letter-spacing: 0.2px; }
+.voice-bubble.playing .voice-play svg { animation: voice-pulse 1.2s ease-in-out infinite; }
+.voice-bubble.playing .voice-play svg path { animation: voice-wave 0.7s ease-in-out infinite alternate; }
+.voice-bubble.playing .voice-play svg path:nth-child(2) { animation-delay: 0.15s; }
+@keyframes voice-pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.65; } }
+@keyframes voice-wave { from { opacity: 0.45; } to { opacity: 1; } }
+.voice-dur { font-size: 16px; font-weight: 600; white-space: nowrap; letter-spacing: 0.2px; min-width: 28px; text-align: right; color: inherit; }
 .composer-btn.recording { color: #e5484d; background: rgba(229,72,77,0.14); }
 
 /* 微信样式通话页：背景虚化头像 + 顶部计时 + 中间头像名字 + 底部三按钮 */
@@ -406,6 +410,59 @@ button:hover .avatar-mask { opacity: 1 !important; }
 .call-circle-btn.hangup { background: #e5484d; box-shadow: 0 4px 20px rgba(229,72,77,0.5); }
 .call-labels { position: relative; z-index: 2; display: flex; justify-content: space-around; padding: 14px 32px 0; padding-bottom: calc(22px + env(safe-area-inset-bottom, 0px)); }
 .call-label { width: 64px; text-align: center; font-size: 11px; color: rgba(255,255,255,0.7); }
+.call-top-spacer { width: 36px; height: 36px; flex-shrink: 0; }
+
+/* 通话浮窗模式：缩小到屏幕右上角，点击恢复全屏 */
+.call-mini-fab {
+  position: fixed;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  right: 12px;
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 6px;
+  background: rgba(28, 28, 30, 0.85);
+  color: #fff;
+  border-radius: 24px;
+  cursor: pointer;
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 6px 24px rgba(0,0,0,0.5);
+  max-width: 220px;
+}
+.call-mini-info {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+  min-width: 0;
+}
+.call-mini-name {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.call-mini-timer {
+  font-size: 11px;
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+}
+.call-mini-hangup {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: none;
+  background: #e5484d;
+  color: #fff;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  padding: 0;
+}
+.call-mini-hangup:hover { background: #d63b40; }
 
 .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
 .gallery-img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; cursor: zoom-in; }

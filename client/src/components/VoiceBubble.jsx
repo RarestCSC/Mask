@@ -17,16 +17,20 @@ export default function VoiceBubble({ meta }) {
   };
 
   const sec = Math.max(1, Math.round(dur || 1));
-  // 微信宽度规则：基础 56 + 每秒 5，最大 240
-  const width = Math.min(240, 56 + sec * 5);
+  // 微信宽度规则：基础 50 + 每秒 7，最大 240
+  const width = Math.min(240, 50 + sec * 7);
   const showSec = playing ? Math.min(sec, pos || 0) : sec;
 
   return (
     <div className={`voice-bubble${playing ? ' playing' : ''}`} style={{ width: `${width}px` }}>
       <button className="voice-play" onClick={toggle} aria-label={playing ? '暂停' : '播放'}>
-        {/* 微信风格：扬声器 + 三道声波（声波在播放时有脉冲动画） */}
-        <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-          <path d="M9 4v12l-3-2H3V6h3l3-2zm1.5 1.2c.5 0 1 .4 1 1v7.6c0 .6-.5 1-1 1s-1-.4-1-1V6.2c0-.6.5-1 1-1zm3 2.4c.5 0 1 .4 1 1v2.8c0 .6-.5 1-1 1s-1-.4-1-1V8.6c0-.6.5-1 1-1zm3 2.4c.5 0 1 .4 1 1c0 .6-.5 1-1 1s-1-.4-1-1c0-.6.5-1 1-1z" />
+        {/* 微信风格：扬声器 + 三道声波（lucide volume-2，stroke 描边更细腻） */}
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          {/* 扬声器 */}
+          <path d="M11 5L6 9H2v6h4l5 4V5z" fill="currentColor" stroke="none" />
+          {/* 声波 */}
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
         </svg>
       </button>
       <span className="voice-dur">{showSec}″</span>
