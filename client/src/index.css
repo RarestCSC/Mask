@@ -340,27 +340,29 @@ button:hover .avatar-mask { opacity: 1 !important; }
 .msg-row:hover .msg-actions { opacity: 1; }
 
 .composer {
-  display: flex; gap: 10px; align-items: flex-end;
-  padding: 10px 14px;
-  padding-bottom: max(10px, env(safe-area-inset-bottom));
+  display: flex; gap: 8px; align-items: flex-end;
+  padding: 8px 12px;
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
   background: var(--glass); border-top: 1px solid var(--glass-border);
   backdrop-filter: blur(20px) saturate(180%);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
   flex-shrink: 0;
 }
 .composer textarea {
-  flex: 1; font-family: inherit; font-size: 15px; resize: none; max-height: 120px; min-height: 40px;
-  background: var(--surface); border: none; border-radius: 18px; padding: 10px 14px; color: var(--ink);
+  flex: 1; font-family: inherit; font-size: 15px; line-height: 22px; resize: none;
+  background: var(--surface); border: none; border-radius: 20px; padding: 9px 14px; color: var(--ink);
+  min-height: 40px; max-height: 130px; transition: background 0.15s;
 }
+.composer textarea::placeholder { color: var(--ink-faint); }
 .composer textarea:focus { outline: none; background: var(--surface-2); }
 .send-btn {
   width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0; border: none; cursor: pointer;
   background: var(--accent); color: var(--on-accent); display: grid; place-items: center;
-  transition: filter 0.12s ease, transform 0.12s ease;
+  transition: filter 0.12s ease, transform 0.12s ease, opacity 0.12s;
 }
 .send-btn:hover { filter: brightness(1.05); }
 .send-btn:active { transform: scale(0.95); }
-.send-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
 .composer-btn {
   width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0; border: none; cursor: pointer;
@@ -368,6 +370,7 @@ button:hover .avatar-mask { opacity: 1 !important; }
   transition: color 0.12s ease, background 0.12s ease;
 }
 .composer-btn:hover { background: var(--surface-2); color: var(--ink); }
+.composer-btn:active { transform: scale(0.92); }
 .composer-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .bubble.bubble-image { padding: 5px; background: transparent; box-shadow: none; width: auto; min-width: 0; }
@@ -412,7 +415,7 @@ button:hover .avatar-mask { opacity: 1 !important; }
 .call-label { width: 64px; text-align: center; font-size: 11px; color: rgba(255,255,255,0.7); }
 .call-top-spacer { width: 36px; height: 36px; flex-shrink: 0; }
 
-/* 通话浮窗模式：缩小到屏幕右上角，点击恢复全屏 */
+/* 通话浮窗模式：缩小到屏幕右上角，可拖动改变位置，点击恢复全屏 */
 .call-mini-fab {
   position: fixed;
   top: calc(12px + env(safe-area-inset-top, 0px));
@@ -425,11 +428,20 @@ button:hover .avatar-mask { opacity: 1 !important; }
   background: rgba(28, 28, 30, 0.85);
   color: #fff;
   border-radius: 24px;
-  cursor: pointer;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   box-shadow: 0 6px 24px rgba(0,0,0,0.5);
   max-width: 220px;
+  transition: box-shadow 0.15s;
+}
+.call-mini-fab.dragging {
+  cursor: grabbing;
+  box-shadow: 0 10px 32px rgba(0,0,0,0.65);
+  transition: none;
 }
 .call-mini-info {
   display: flex;

@@ -181,6 +181,18 @@ export default function Chat() {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
   };
 
+  // textarea 自动增高：scrollHeight 驱动，限制 1~5 行
+  const autoGrow = (el) => {
+    if (!el) return;
+    el.style.height = 'auto';
+    const lineH = 22;
+    const min = lineH + 20; // 1 行
+    const max = lineH * 5 + 20; // 5 行
+    const h = Math.min(max, Math.max(min, el.scrollHeight));
+    el.style.height = `${h}px`;
+    el.style.overflowY = el.scrollHeight > max ? 'auto' : 'hidden';
+  };
+
   const clearChatHistory = () => {
     if (!confirm('确定清空该角色的全部聊天记录吗？此操作不可恢复。')) return;
     api.clearConversations(characterId)
@@ -354,7 +366,7 @@ export default function Chat() {
 
       <div className="composer">
         <button className="composer-btn" onClick={() => fileInputRef.current?.click()} disabled={streaming} aria-label="发送图片"><Icon name="image" size={22} /></button>
-        <textarea ref={textRef} rows={1} value={input} placeholder={recorder.recording ? '录音中，再次点击麦克风结束发送…' : '说点什么…（输入 @记住：xxx 可让角色记住）'} onChange={(e) => setInput(e.target.value)} onKeyDown={onKey} />
+        <textarea ref={textRef} rows={1} value={input} title="输入 @记住：xxx 可让角色记住" placeholder={recorder.recording ? '录音中，再次点击麦克风结束发送…' : '说点什么…'} onChange={(e) => { setInput(e.target.value); autoGrow(e.target); }} onKeyDown={onKey} />
         <button className={`composer-btn${recorder.recording ? ' recording' : ''}`} onClick={toggleVoice} disabled={streaming} aria-label="语音"><Icon name="mic" size={22} /></button>
         <button className="send-btn" onClick={() => send()} disabled={streaming || !input.trim()} aria-label="发送"><Icon name="send" size={20} /></button>
         <input ref={fileInputRef} type="file" accept="image/*" hidden onChange={onPickImage} />

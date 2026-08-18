@@ -18,6 +18,8 @@ export default function CallScreen({ character, onClose }) {
   const [micOn, setMicOn] = useState(true);
   const [speakerOn, setSpeakerOn] = useState(true);
   const [minimized, setMinimized] = useState(false);
+  const [fabPos, setFabPos] = useState(null); // 浮窗位置；null 表示默认右上角
+  const fabDragRef = useRef({ startX: 0, startY: 0, originX: 0, originY: 0, moved: false });
   const sessionRef = useRef(null);
   const streamRef = useRef(null);
   const recorderRef = useRef(null);
@@ -65,6 +67,48 @@ export default function CallScreen({ character, onClose }) {
     if (audioRef.current) audioRef.current.pause();
     if (sessionRef.current) api.stopCall(sessionRef.current).catch(() => {});
     onClose();
+  };
+
+  // 浮窗拖动：pointer events，比 mouse events 更适合触屏+鼠标
+  const onFabPointerDown = (e) => {
+    // 排除点中挂断按钮（由按钮自己处理）
+    if (e.target.closest('.call-mini-hangup')) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const el = e.currentTarget.getBoundingClientRect();
+    fabDragRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: el.left,
+      originY: el.top,
+      moved: false,
+    };
+  };
+
+  const onFabPointerMove = (e) => {
+    if (e.buttons === 0) return;
+    const dx = e.clientX - fabDragRef.current.startX;
+    const dy = e.clientY - fabDragRef.current.startY;
+    if (!fabDragRef.current.moved && Math.abs(dx) + Math.abs(dy) > 5) {
+      fabDragRef.current.moved = true;
+    }
+    if (!fabDragRef.current.moved) return;
+    const el = e.currentTarget;
+    const elW = el.offsetWidth;
+    const elH = el.offsetHeight;
+    const maxX = window.innerWidth - elW - 8;
+    const maxY = window.innerHeight - elH - 8;
+    const newX = Math.max(8, Math.min(maxX, fabDragRef.current.originX + dx));
+    const newY = Math.max(8, Math.min(maxY, fabDragRef.current.originY + dy));
+    setFabPos({ x: newX, y: newY });
+  };
+
+  const onFabPointerUp = (e) => {
+    try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* 忽略 */ }
+  };
+
+  const onFabClick = () => {
+    // 拖动过的点击不恢复全屏（避免误触）
+    if (!fabDragRef.current.moved) setMinimized(false);
   };
 
   useEffect(() => {
@@ -151,10 +195,21 @@ export default function CallScreen({ character, onClose }) {
   const timerLabel = status === 'connecting' ? '正在连接…' : status === 'error' ? '已断开' : fmtDur(elapsed);
   const bgUrl = avatarUrl(character.avatar);
 
-  // 浮窗模式：缩小到右上角，点击恢复全屏
+  // 浮窗模式：缩小到右上角，可拖动改变位置，点击恢复全屏
   if (minimized) {
+    const fabStyle = fabPos ? { left: `${fabPos.x}px`, top: `${fabPos.y}px`, right: 'auto' } : undefined;
     return (
-      <div className="call-mini-fab" onClick={() => setMinimized(false)} role="button" aria-label="恢复通话">
+      <div
+        className={`call-mini-fab${fabDragRef.current.moved ? ' dragging' : ''}`}
+        style={fabStyle}
+        onPointerDown={onFabPointerDown}
+        onPointerMove={onFabPointerMove}
+        onPointerUp={onFabPointerUp}
+        onPointerCancel={onFabPointerUp}
+        onClick={onFabClick}
+        role="button"
+        aria-label="恢复通话"
+      >
         <Avatar avatar={character.avatar} name={character.name} size={32} />
         <div className="call-mini-info">
           <div className="call-mini-name">{character.name}</div>
