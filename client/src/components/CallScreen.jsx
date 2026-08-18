@@ -139,12 +139,26 @@ export default function CallScreen({ character, onClose }) {
           : MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '';
         const rec = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
         recorderRef.current = rec;
+
+        let currentChunks = []; // 当前段累积的 blob（stop 后拼成完整录音）
+
         rec.ondataavailable = (e) => {
-          if (e.data.size > 0 && sessionRef.current) {
-            api.sendCallAudio(sessionRef.current, e.data, false).catch(() => {});
+          if (e.data.size > 0) currentChunks.push(e.data);
+        };
+
+        // stop 后：把当前段（完整 webm/mp4）发给后端转写，然后重新开始录下一段
+        rec.onstop = () => {
+          if (currentChunks.length && sessionRef.current && !cancelled) {
+            const blob = new Blob(currentChunks, { type: mimeType || 'audio/webm' });
+            currentChunks = [];
+            api.sendCallAudio(sessionRef.current, blob, true).catch(() => {});
+          }
+          if (!cancelled && recorderRef.current === rec) {
+            try { rec.start(); } catch { /* 忽略 */ }
           }
         };
-        rec.start(400);
+
+        rec.start(); // 不带 timeslice，整段录制（避免每 400ms 产生带独立文件头的片段）
 
         const ctx = new (window.AudioContext || window.webkitAudioContext)();
         const src = ctx.createMediaStreamSource(stream);
@@ -166,7 +180,8 @@ export default function CallScreen({ character, onClose }) {
             else if (now - silenceAtRef.current > 900) {
               speakingRef.current = false;
               silenceAtRef.current = 0;
-              if (sessionRef.current) api.sendCallAudio(sessionRef.current, null, true).catch(() => {});
+              // 停止当前段 → 触发 ondataavailable + onstop（发送完整段 + 重新开始）
+              try { rec.stop(); } catch { /* 忽略 */ }
             }
           }
           rafRef.current = requestAnimationFrame(tick);

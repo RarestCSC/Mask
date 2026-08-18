@@ -86,8 +86,8 @@ class CallSession {
     this.id = id;
     this.character = character;
     this.conv = conv;
-    this.chunks = [];
-    this.lastMime = 'audio/webm';
+    this.pendingBuf = null; // 最近一段完整录音（VAD 判定后转写）
+    this.pendingMime = 'audio/webm';
     this.llmMessages = [];
     this.sse = null;
     this.busy = false;
@@ -99,12 +99,12 @@ function sendCall(session, obj) {
   if (session.sse && !session.closed) session.sse.write(`data: ${JSON.stringify(obj)}\n\n`);
 }
 
-// 一轮：识别累计音频 → 触发角色回复（分句 TTS）
+// 一轮：识别最近一段完整录音 → 触发角色回复（分句 TTS）
 async function handleTurn(session) {
-  if (session.busy || session.closed || !session.chunks.length) return;
-  const buf = Buffer.concat(session.chunks);
-  const mime = session.lastMime;
-  session.chunks = [];
+  if (session.busy || session.closed || !session.pendingBuf) return;
+  const buf = session.pendingBuf;
+  const mime = session.pendingMime;
+  session.pendingBuf = null;
   session.busy = true;
   try {
     const text = await transcribe(buf, mime);
@@ -187,8 +187,9 @@ router.post('/call/:id/audio', upload.single('audio'), (req, res) => {
   const session = calls.get(req.params.id);
   if (!session) return res.status(404).json({ error: '通话不存在' });
   if (req.file && req.file.buffer && req.file.buffer.length) {
-    session.chunks.push(req.file.buffer);
-    session.lastMime = req.file.mimetype || 'audio/webm';
+    // 每段是前端 VAD 切分后的完整录音（单个合法 webm/mp4），覆盖式保存，避免拼接多个文件头
+    session.pendingBuf = req.file.buffer;
+    session.pendingMime = req.file.mimetype || 'audio/webm';
   }
   if (req.body && req.body.silence === 'true') {
     handleTurn(session);
