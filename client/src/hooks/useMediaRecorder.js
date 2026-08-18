@@ -27,6 +27,10 @@ export default function useMediaRecorder() {
 
   const start = useCallback(async () => {
     setError(null);
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setError('当前环境无法访问麦克风：手机端浏览器需通过 HTTPS 安全连接访问，请改用桌面端或配置 HTTPS');
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
@@ -41,7 +45,10 @@ export default function useMediaRecorder() {
       startRef.current = Date.now();
       setRecording(true);
     } catch (e) {
-      setError('无法访问麦克风：' + (e && e.message));
+      const msg = e && e.name === 'NotAllowedError'
+        ? '麦克风权限被拒绝，请在浏览器设置中允许访问麦克风'
+        : (e && e.message);
+      setError('无法访问麦克风：' + msg);
     }
   }, []);
 

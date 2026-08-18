@@ -7,6 +7,7 @@ export default function CallScreen({ character, onClose }) {
   const [status, setStatus] = useState('connecting'); // connecting / active
   const [roleText, setRoleText] = useState('');
   const [myText, setMyText] = useState('');
+  const [error, setError] = useState('');
   const sessionRef = useRef(null);
   const streamRef = useRef(null);
   const recorderRef = useRef(null);
@@ -30,6 +31,11 @@ export default function CallScreen({ character, onClose }) {
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setError('当前环境无法访问麦克风：手机端浏览器需通过 HTTPS 安全连接访问');
+        setStatus('error');
+        return;
+      }
       try {
         const r = await api.startCall(character.id);
         if (cancelled) return;
@@ -86,7 +92,10 @@ export default function CallScreen({ character, onClose }) {
         rafRef.current = requestAnimationFrame(tick);
         setStatus('active');
       } catch (e) {
-        if (!cancelled) onClose();
+        if (!cancelled) {
+          setError('无法访问麦克风：' + (e && e.message));
+          setStatus('error');
+        }
       }
     })();
 
@@ -104,11 +113,11 @@ export default function CallScreen({ character, onClose }) {
   return (
     <div className="call-screen">
       <div className="call-top">
-        <span className="call-status">{status === 'connecting' ? '连接中…' : '通话中'}</span>
+        <span className="call-status">{status === 'connecting' ? '连接中…' : status === 'error' ? '连接失败' : '通话中'}</span>
       </div>
       <Avatar avatar={character.avatar} name={character.name} size={96} />
       <div className="call-name">{character.name}</div>
-      <div className="call-subtitle">{roleText || (status === 'connecting' ? '正在建立连接…' : '开始说话吧')}</div>
+      <div className="call-subtitle">{error || roleText || (status === 'connecting' ? '正在建立连接…' : '开始说话吧')}</div>
       {myText && <div className="call-mytext">「{myText}」</div>}
       <div className="call-actions">
         <button className="call-hangup" onClick={onClose} aria-label="挂断"><Icon name="phone" size={26} /></button>

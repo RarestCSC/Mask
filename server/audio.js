@@ -1,5 +1,13 @@
 // 音频转码：浏览器 MediaRecorder 产物（webm/opus 或 mp4/aac）→ 16k 单声道 wav（供 ASR）
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+
+// 打包后的 .app 双击启动时 PATH 可能不含 Homebrew 目录，需检测常见安装路径
+function findFfmpeg() {
+  const candidates = ['/usr/local/bin/ffmpeg', '/opt/homebrew/bin/ffmpeg', '/usr/bin/ffmpeg'];
+  for (const p of candidates) if (fs.existsSync(p)) return p;
+  return 'ffmpeg';
+}
 
 // 硅基流动 ASR 可直接识别的格式（webm 不在列，需要转 wav）
 const DIRECT = ['audio/wav', 'audio/x-wav', 'audio/mp3', 'audio/mpeg', 'audio/flac', 'audio/m4a', 'audio/x-m4a', 'audio/mp4'];
@@ -11,7 +19,7 @@ export function canDirect(mime) {
 // 用 ffmpeg 把任意音频转成 16k 单声道 wav
 export function toWav(buffer) {
   return new Promise((resolve, reject) => {
-    const ffmpeg = spawn('ffmpeg', ['-y', '-i', 'pipe:0', '-ar', '16000', '-ac', '1', '-f', 'wav', 'pipe:1'], {
+    const ffmpeg = spawn(findFfmpeg(), ['-y', '-i', 'pipe:0', '-ar', '16000', '-ac', '1', '-f', 'wav', 'pipe:1'], {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     const chunks = [];
