@@ -2,9 +2,11 @@
 import express from 'express';
 import cors from 'cors';
 import fs from 'node:fs';
+import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
-import { PORT, HOST, AVATARS_DIR, AUDIO_DIR, IMAGES_DIR, ROOT } from './config.js';
+import { PORT, HTTPS_PORT, HOST, AVATARS_DIR, AUDIO_DIR, IMAGES_DIR, ROOT } from './config.js';
+import { ensureCerts, CERTS_DIR } from './certs.js';
 
 import characters from './routes/characters.js';
 import conversations from './routes/chat.js';
@@ -21,6 +23,15 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: '8mb' }));
 app.use(express.urlencoded({ extended: true }));
+
+// CA 证书下载（供 iPhone 信任自签证书；HTTP/HTTPS 均可用）
+app.get('/api/certs/ca', (req, res) => {
+  const ca = path.join(CERTS_DIR, 'ca.crt');
+  if (!fs.existsSync(ca)) return res.status(404).json({ error: '证书尚未生成' });
+  res.setHeader('Content-Type', 'application/x-x509-ca-cert');
+  res.setHeader('Content-Disposition', 'attachment; filename="mask-ca.crt"');
+  fs.createReadStream(ca).pipe(res);
+});
 
 // 头像
 app.get('/api/avatar/:name', (req, res) => {
@@ -112,16 +123,23 @@ function printStartBanner(port, mode = 'prod') {
       if (mode === 'dev') {
         console.log(`    [${ifc}] http://${ip}:${devPort}`);
       } else {
-        console.log(`    [${ifc}] http://${ip}:${port}`);
+        console.log(`    [${ifc}] 普通 http://${ip}:${port}`);
+        console.log(`    [${ifc}] 语音 https://${ip}:${HTTPS_PORT}（需信任证书）`);
       }
     });
   } else {
     console.log('    未找到可用局域网 IPv4 地址');
   }
   console.log('');
+  console.log('  iPhone 启用语音/通话（一次性）：');
+  console.log(`    1) Safari 打开 http://<局域网IP>:${port}/api/certs/ca 下载证书`);
+  console.log('    2) 设置 → 通用 → VPN与设备管理 → 安装描述文件');
+  console.log('    3) 设置 → 通用 → 关于本机 → 证书信任设置 → 完全信任 "Mask Local CA"');
+  console.log('');
 }
 
 if (!process.env.ELECTRON_NO_LISTEN) {
+  // HTTP（桌面端 / 局域网普通访问，保持不变）
   const server = app.listen(PORT, HOST, () => {
     printStartBanner(PORT, process.env.FRONTEND_DEV === '1' ? 'dev' : 'prod');
   });
@@ -134,6 +152,27 @@ if (!process.env.ELECTRON_NO_LISTEN) {
     }
     process.exit(1);
   });
+
+  // HTTPS（移动端语音/通话需要 secure context，getUserMedia 才可用）
+  try {
+    const { cert, key } = ensureCerts();
+    const httpsServer = https.createServer(
+      { cert: fs.readFileSync(cert), key: fs.readFileSync(key) },
+      app
+    );
+    httpsServer.listen(HTTPS_PORT, HOST, () => {
+      console.log(`[Mask] HTTPS 已启用：https://<局域网IP>:${HTTPS_PORT}`);
+    });
+    httpsServer.on('error', (err) => {
+      if (err.code === 'EADDRINUSE') {
+        console.error(`[Mask] HTTPS 端口 ${HTTPS_PORT} 已被占用，移动端语音将不可用。`);
+      } else {
+        console.error('[Mask] HTTPS 启动失败:', err.message);
+      }
+    });
+  } catch (e) {
+    console.error('[Mask] 自签证书生成失败，HTTPS 未启用（移动端语音不可用）:', e.message);
+  }
 }
 
 export default app;

@@ -11,6 +11,7 @@ export const AUDIO_DIR = path.join(DATA_DIR, 'audio');
 export const IMAGES_DIR = path.join(DATA_DIR, 'images');
 export const DB_PATH = path.join(DATA_DIR, 'mask.db');
 export const PORT = process.env.PORT || 3000;
+export const HTTPS_PORT = process.env.HTTPS_PORT || 3443;
 export const HOST = '0.0.0.0';
 
 import fs from 'node:fs';
