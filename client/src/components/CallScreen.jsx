@@ -1,13 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api, audioUrl, callEvents } from '../api.js';
+import { avatarUrl } from '../api.js';
 import Avatar from './Avatar.jsx';
 import Icon from './Icons.jsx';
 
+function fmtDur(s) {
+  const m = Math.floor(s / 60);
+  const ss = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+}
+
+// 微信样式通话页：背景虚化头像，顶部计时 + 左右图标，中间头像+名字，底部三按钮（麦克风/挂断/扬声器）
 export default function CallScreen({ character, onClose }) {
-  const [status, setStatus] = useState('connecting'); // connecting / active
-  const [roleText, setRoleText] = useState('');
-  const [myText, setMyText] = useState('');
+  const [status, setStatus] = useState('connecting'); // connecting / active / error
   const [error, setError] = useState('');
+  const [elapsed, setElapsed] = useState(0);
+  const [micOn, setMicOn] = useState(true);
+  const [speakerOn, setSpeakerOn] = useState(true);
   const sessionRef = useRef(null);
   const streamRef = useRef(null);
   const recorderRef = useRef(null);
@@ -20,12 +29,45 @@ export default function CallScreen({ character, onClose }) {
   const playQueue = () => {
     if (audioRef.current || !queueRef.current.length) return;
     const { file, text } = queueRef.current.shift();
-    setRoleText(text || '');
+    if (text) setError(''); // 清空错误条（错误条复用同一位置）
     const a = new Audio(audioUrl(file));
+    a.muted = !speakerOn;
     audioRef.current = a;
     a.onended = () => { audioRef.current = null; playQueue(); };
     a.onerror = () => { audioRef.current = null; playQueue(); };
     a.play().catch(() => { audioRef.current = null; playQueue(); });
+  };
+
+  // 通话计时：连接成功后每秒累加
+  useEffect(() => {
+    if (status !== 'active') return;
+    const t = setInterval(() => setElapsed((e) => e + 1), 1000);
+    return () => clearInterval(t);
+  }, [status]);
+
+  // 麦克风开关：关闭时禁用采集轨道
+  const toggleMic = () => {
+    const next = !micOn;
+    setMicOn(next);
+    if (streamRef.current) {
+      streamRef.current.getAudioTracks().forEach((tr) => { tr.enabled = next; });
+    }
+  };
+
+  // 扬声器开关：静音当前和后续 AI 音频
+  const toggleSpeaker = () => {
+    const next = !speakerOn;
+    setSpeakerOn(next);
+    if (audioRef.current) audioRef.current.muted = !next;
+  };
+
+  // 挂断
+  const hangup = () => {
+    try { recorderRef.current && recorderRef.current.stop(); } catch { /* 忽略 */ }
+    if (streamRef.current) streamRef.current.getTracks().forEach((t) => t.stop());
+    if (audioRef.current) audioRef.current.pause();
+    if (sessionRef.current) api.stopCall(sessionRef.current).catch(() => {});
+    onClose();
   };
 
   useEffect(() => {
@@ -42,10 +84,10 @@ export default function CallScreen({ character, onClose }) {
         sessionRef.current = r.sessionId;
 
         callEvents(r.sessionId, {
-          onAsr: (t) => setMyText(t),
+          onAsr: () => {},
           onAudio: (d) => { queueRef.current.push(d); playQueue(); },
-          onText: (t) => setRoleText(t),
-          onError: (m) => setRoleText('出错了：' + m),
+          onText: () => {},
+          onError: (m) => setError(m),
         });
 
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -102,7 +144,7 @@ export default function CallScreen({ character, onClose }) {
     return () => {
       cancelled = true;
       cancelAnimationFrame(rafRef.current);
-      try { recorderRef.current && recorderRef.current.stop(); } catch {}
+      try { recorderRef.current && recorderRef.current.stop(); } catch { /* 忽略 */ }
       if (streamRef.current) streamRef.current.getTracks().forEach((t) => t.stop());
       if (audioRef.current) audioRef.current.pause();
       if (sessionRef.current) api.stopCall(sessionRef.current).catch(() => {});
@@ -110,17 +152,49 @@ export default function CallScreen({ character, onClose }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const bgUrl = avatarUrl(character.avatar);
+
   return (
     <div className="call-screen">
+      {bgUrl && <div className="call-bg" style={{ backgroundImage: `url(${bgUrl})` }} />}
+      <div className="call-bg-overlay" />
+
       <div className="call-top">
-        <span className="call-status">{status === 'connecting' ? '连接中…' : status === 'error' ? '连接失败' : '通话中'}</span>
+        <button className="call-top-btn" aria-label="添加通话方" onClick={() => {}}>
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><path d="M10 4v12M4 10h12" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none"/></svg>
+        </button>
+        <div className="call-timer">
+          {status === 'connecting' ? '正在连接…' : status === 'error' ? '已断开' : fmtDur(elapsed)}
+        </div>
+        <button className="call-top-btn" aria-label="更多" onClick={() => {}}>
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><circle cx="5" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="15" cy="10" r="1.6"/></svg>
+        </button>
       </div>
-      <Avatar avatar={character.avatar} name={character.name} size={96} />
-      <div className="call-name">{character.name}</div>
-      <div className="call-subtitle">{error || roleText || (status === 'connecting' ? '正在建立连接…' : '开始说话吧')}</div>
-      {myText && <div className="call-mytext">「{myText}」</div>}
-      <div className="call-actions">
-        <button className="call-hangup" onClick={onClose} aria-label="挂断"><Icon name="phone" size={26} /></button>
+
+      <div className="call-center">
+        <Avatar avatar={character.avatar} name={character.name} size={104} />
+        <div className="call-name">{character.name}</div>
+        {error && <div className="call-msg">{error}</div>}
+      </div>
+
+      <div className="call-bottom">
+        <button className={`call-circle-btn ${micOn ? '' : 'off'}`} onClick={toggleMic} aria-label="麦克风">
+          <Icon name={micOn ? 'mic' : 'mic-off'} size={24} />
+        </button>
+        <button className="call-circle-btn hangup" onClick={hangup} aria-label="挂断">
+          {/* 电话听筒翻转（微信样式：圆+听筒+光晕） */}
+          <svg width="26" height="26" viewBox="0 0 26 26" fill="none">
+            <path d="M5 6c-1 0-2 1-2 2v2c0 7 6 13 13 13h2c1 0 2-1 2-2v-2c0-.6-.4-1-1-1.2l-4-1c-.5-.1-1 .1-1.4.5l-1.5 1.5c-3-1.5-5.4-4-7-7l1.5-1.5c.4-.4.6-.9.5-1.4l-1-4C6.2 6.4 5.7 6 5 6z" fill="white" />
+          </svg>
+        </button>
+        <button className={`call-circle-btn ${speakerOn ? '' : 'off'}`} onClick={toggleSpeaker} aria-label="扬声器">
+          <Icon name={speakerOn ? 'speaker' : 'speaker-off'} size={24} />
+        </button>
+      </div>
+      <div className="call-labels">
+        <div className="call-label">{micOn ? '麦克风已开' : '麦克风已关'}</div>
+        <div className="call-label">{status === 'active' ? '挂断' : '取消'}</div>
+        <div className="call-label">{speakerOn ? '扬声器已开' : '扬声器已关'}</div>
       </div>
     </div>
   );

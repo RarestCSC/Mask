@@ -380,22 +380,32 @@ button:hover .avatar-mask { opacity: 1 !important; }
 .lightbox-close { position: absolute; top: 18px; right: 18px; width: 40px; height: 40px; border-radius: 50%; border: none; background: rgba(255,255,255,0.15); color: #fff; font-size: 24px; line-height: 1; cursor: pointer; }
 
 .bubble.bubble-voice { padding: 6px 10px; }
-.voice-bubble { display: flex; align-items: center; gap: 8px; }
-.voice-play { width: 32px; height: 32px; border-radius: 50%; border: none; cursor: pointer; background: rgba(0,0,0,0.1); color: inherit; display: grid; place-items: center; flex-shrink: 0; }
-.voice-meta { display: flex; flex-direction: column; gap: 2px; min-width: 56px; }
-.voice-dur { font-size: 13px; font-weight: 500; }
-.voice-text { font-size: 12px; opacity: 0.72; word-break: break-word; max-width: 200px; }
+/* 微信样式语音条：按时长变宽的绿色长条 + 声波图标 + 时长数字 */
+.voice-bubble { display: flex; align-items: center; gap: 6px; min-width: 56px; padding: 2px 0; }
+.voice-play { width: 22px; height: 22px; border-radius: 50%; border: none; cursor: pointer; background: transparent; color: inherit; display: grid; place-items: center; flex-shrink: 0; padding: 0; }
+.voice-play svg { display: block; }
+.voice-bubble.playing .voice-play { color: #07c160; }
+.voice-dur { font-size: 15px; font-weight: 500; white-space: nowrap; letter-spacing: 0.2px; }
 .composer-btn.recording { color: #e5484d; background: rgba(229,72,77,0.14); }
 
-.call-screen { position: fixed; inset: 0; z-index: 900; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: linear-gradient(160deg, #1a1f2e, #0e1118); color: #fff; }
-.call-top { position: absolute; top: 48px; }
-.call-status { font-size: 13px; opacity: 0.7; }
-.call-name { font-size: 22px; font-weight: 600; }
-.call-subtitle { font-size: 15px; opacity: 0.85; max-width: 80vw; text-align: center; min-height: 24px; }
-.call-mytext { font-size: 13px; opacity: 0.6; max-width: 80vw; text-align: center; }
-.call-actions { position: absolute; bottom: 64px; display: flex; gap: 20px; }
-.call-hangup { width: 64px; height: 64px; border-radius: 50%; border: none; background: #e5484d; color: #fff; cursor: pointer; display: grid; place-items: center; box-shadow: 0 4px 16px rgba(229,72,77,0.4); }
-.call-hangup svg { transform: rotate(135deg); }
+/* 微信样式通话页：背景虚化头像 + 顶部计时 + 中间头像名字 + 底部三按钮 */
+.call-screen { position: fixed; inset: 0; z-index: 900; display: flex; flex-direction: column; background: #000; color: #fff; overflow: hidden; }
+.call-bg { position: absolute; inset: -40px; background-size: cover; background-position: center; filter: blur(40px) brightness(0.5) saturate(1.4); transform: scale(1.2); }
+.call-bg-overlay { position: absolute; inset: 0; background: rgba(0,0,0,0.45); }
+.call-top { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; padding-top: calc(14px + env(safe-area-inset-top, 0px)); }
+.call-top-btn { width: 36px; height: 36px; border-radius: 50%; border: none; background: rgba(255,255,255,0.1); color: #fff; cursor: pointer; display: grid; place-items: center; }
+.call-top-btn:hover { background: rgba(255,255,255,0.18); }
+.call-timer { font-size: 16px; font-weight: 500; letter-spacing: 0.5px; color: rgba(255,255,255,0.95); }
+.call-center { position: relative; z-index: 2; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+.call-name { font-size: 26px; font-weight: 500; }
+.call-msg { font-size: 14px; color: rgba(255,255,255,0.7); max-width: 80vw; text-align: center; padding: 0 20px; }
+.call-bottom { position: relative; z-index: 2; display: flex; justify-content: space-around; align-items: center; padding: 0 32px; }
+.call-circle-btn { width: 64px; height: 64px; border-radius: 50%; border: none; background: rgba(255,255,255,0.18); color: #fff; cursor: pointer; display: grid; place-items: center; flex-shrink: 0; transition: background 0.15s, transform 0.1s; -webkit-tap-highlight-color: transparent; }
+.call-circle-btn:active { transform: scale(0.94); }
+.call-circle-btn.off { background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.6); }
+.call-circle-btn.hangup { background: #e5484d; box-shadow: 0 4px 20px rgba(229,72,77,0.5); }
+.call-labels { position: relative; z-index: 2; display: flex; justify-content: space-around; padding: 14px 32px 0; padding-bottom: calc(22px + env(safe-area-inset-bottom, 0px)); }
+.call-label { width: 64px; text-align: center; font-size: 11px; color: rgba(255,255,255,0.7); }
 
 .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
 .gallery-img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; cursor: zoom-in; }
