@@ -59,9 +59,12 @@ export async function synthesize(text, voiceId, speed = 1) {
   return Buffer.from(await res.arrayBuffer());
 }
 
-// 自定义音色：上传参考音频 → 返回 uri
-export async function uploadCustomVoice(buffer, mime) {
+// 自定义音色：上传参考音频 → 返回 uri（需 model/customName/text，参考音频 ≤30s）
+export async function uploadCustomVoice(buffer, mime, name = '自定义音色', text = '') {
   const fd = new FormData();
+  fd.append('model', 'FunAudioLLM/CosyVoice2-0.5B');
+  fd.append('customName', name || '自定义音色');
+  fd.append('text', text || '你好呀，我们聊聊天吧');
   fd.append('file', new Blob([buffer], { type: mime || 'audio/wav' }), `ref.${extOf(mime)}`);
   const res = await fetch(`${SF_BASE}/uploads/audio/voice`, {
     method: 'POST',
@@ -70,6 +73,7 @@ export async function uploadCustomVoice(buffer, mime) {
   });
   if (!res.ok) throw new Error(`音色上传失败 ${res.status}: ${await res.text()}`);
   const data = await res.json();
+  if (data && data.code) throw new Error(`音色上传失败: ${data.message || data.code}`);
   return data.uri || '';
 }
 

@@ -59,8 +59,9 @@ router.get('/voices', (req, res) => {
 router.post('/voices/upload', upload.single('audio'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: '缺少音频' });
   const name = (req.body && req.body.name) || '自定义音色';
+  const text = (req.body && req.body.text) || '';
   try {
-    const uri = await uploadCustomVoice(req.file.buffer, req.file.mimetype);
+    const uri = await uploadCustomVoice(req.file.buffer, req.file.mimetype, name, text);
     const id = crypto.randomUUID();
     db.prepare('INSERT INTO voices(id,name,uri,created_at) VALUES(?,?,?,?)').run(id, name, uri, Date.now());
     res.json({ id, name, uri });
