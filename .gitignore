@@ -1,0 +1,34 @@
+# 依赖
+node_modules/
+client/node_modules/
+
+# 构建产物
+dist/
+client/dist/
+release/
+
+# 运行时数据（SQLite 数据库及 WAL 文件）
+server/data/*.db
+server/data/*.db-wal
+server/data/*.db-shm
+
+# 运行时上传的用户头像（非默认角色头像）
+server/data/avatars/user-avatar.png
+
+# 环境与密钥
+.env
+.env.*
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 编辑器
+.vscode/
+.idea/
+
+# WorkBuddy
+.workbuddy/
+
+# 日志
+*.log

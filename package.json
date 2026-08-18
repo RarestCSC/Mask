@@ -1,0 +1,29 @@
+{
+  "name": "mask",
+  "version": "1.0.0",
+  "description": "本地优先的 AI 角色扮演聊天系统（Mask）",
+  "type": "module",
+  "private": true,
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "dev": "concurrently -k -n server,client -c blue,magenta \"npm:dev:server\" \"npm:dev:client\"",
+    "dev:ui": "cd client && npm run dev",
+    "dev:server": "FRONTEND_DEV=1 node --experimental-sqlite server/index.js",
+    "dev:client": "cd client && npm run dev",
+    "install:all": "npm install && cd client && npm install",
+    "build": "cd client && npm run build",
+    "start": "node --experimental-sqlite server/index.js",
+    "desktop": "env -u ELECTRON_RUN_AS_NODE electron desktop/main.cjs",
+    "pack:mac": "npm run build && electron-packager . Mask --platform=darwin --arch=x64 --out=release --overwrite --icon=desktop/assets/icon.icns --ignore=client/src --prune=true"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "multer": "^1.4.5-lts.1"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "electron": "^30.5.1",
+    "electron-packager": "^17.1.2"
+  }
+}

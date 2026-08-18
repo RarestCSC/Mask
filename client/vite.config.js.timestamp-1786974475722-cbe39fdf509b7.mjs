@@ -1,0 +1,16 @@
+// vite.config.js
+import { defineConfig } from "file:///Users/rarestcsc/Mask/mask/client/node_modules/vite/dist/node/index.js";
+import react from "file:///Users/rarestcsc/Mask/mask/client/node_modules/@vitejs/plugin-react/dist/index.js";
+var vite_config_default = defineConfig({
+  plugins: [react()],
+  server: {
+    host: true,
+    port: 5173,
+    proxy: { "/api": "http://localhost:3000" }
+  },
+  build: { outDir: "../dist", emptyOutDir: true }
+});
+export {
+  vite_config_default as default
+};
+//# sourceMappingURL=data:application/json;base64,ewogICJ2ZXJzaW9uIjogMywKICAic291cmNlcyI6IFsidml0ZS5jb25maWcuanMiXSwKICAic291cmNlc0NvbnRlbnQiOiBbImNvbnN0IF9fdml0ZV9pbmplY3RlZF9vcmlnaW5hbF9kaXJuYW1lID0gXCIvVXNlcnMvcmFyZXN0Y3NjL01hc2svbWFzay9jbGllbnRcIjtjb25zdCBfX3ZpdGVfaW5qZWN0ZWRfb3JpZ2luYWxfZmlsZW5hbWUgPSBcIi9Vc2Vycy9yYXJlc3Rjc2MvTWFzay9tYXNrL2NsaWVudC92aXRlLmNvbmZpZy5qc1wiO2NvbnN0IF9fdml0ZV9pbmplY3RlZF9vcmlnaW5hbF9pbXBvcnRfbWV0YV91cmwgPSBcImZpbGU6Ly8vVXNlcnMvcmFyZXN0Y3NjL01hc2svbWFzay9jbGllbnQvdml0ZS5jb25maWcuanNcIjtpbXBvcnQgeyBkZWZpbmVDb25maWcgfSBmcm9tICd2aXRlJztcbmltcG9ydCByZWFjdCBmcm9tICdAdml0ZWpzL3BsdWdpbi1yZWFjdCc7XG5cbmV4cG9ydCBkZWZhdWx0IGRlZmluZUNvbmZpZyh7XG4gIHBsdWdpbnM6IFtyZWFjdCgpXSxcbiAgc2VydmVyOiB7XG4gICAgaG9zdDogdHJ1ZSxcbiAgICBwb3J0OiA1MTczLFxuICAgIHByb3h5OiB7ICcvYXBpJzogJ2h0dHA6Ly9sb2NhbGhvc3Q6MzAwMCcgfSxcbiAgfSxcbiAgYnVpbGQ6IHsgb3V0RGlyOiAnLi4vZGlzdCcsIGVtcHR5T3V0RGlyOiB0cnVlIH0sXG59KTtcbiJdLAogICJtYXBwaW5ncyI6ICI7QUFBcVIsU0FBUyxvQkFBb0I7QUFDbFQsT0FBTyxXQUFXO0FBRWxCLElBQU8sc0JBQVEsYUFBYTtBQUFBLEVBQzFCLFNBQVMsQ0FBQyxNQUFNLENBQUM7QUFBQSxFQUNqQixRQUFRO0FBQUEsSUFDTixNQUFNO0FBQUEsSUFDTixNQUFNO0FBQUEsSUFDTixPQUFPLEVBQUUsUUFBUSx3QkFBd0I7QUFBQSxFQUMzQztBQUFBLEVBQ0EsT0FBTyxFQUFFLFFBQVEsV0FBVyxhQUFhLEtBQUs7QUFDaEQsQ0FBQzsiLAogICJuYW1lcyI6IFtdCn0K

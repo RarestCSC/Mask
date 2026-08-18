@@ -1,0 +1,137 @@
+# Mask · 本地 AI 角色扮演系统 — 交付概览
+
+一个本地优先、模型无关的 AI 角色扮演聊天系统（类 SillyTavern），数据全部存于本机，可在 macOS 与 iPhone 上运行。
+
+## 已完成功能
+
+**1. 角色管理（增删改查 + 搜索）**
+- 角色库网格展示头像 / 名称 / 描述 / 标签
+- 表单新建 / 编辑（名称、描述、性格、场景、开场白、示例对话、标签、话痨程度）
+- 删除二次确认（级联清除该角色全部聊天、记忆、世界书）
+- 按名称 / 描述 / 标签实时筛选
+
+**2. 角色卡导入 / 导出**
+- 导入：PNG（tEXt/zTXt/iTXt 内嵌 JSON 元数据）、JSON；兼容 SillyTavern / TavernAI **V1 + V2**；自动解析名称/性格/场景/开场白/示例；**批量导入**多文件
+- 导出：单角色导出 PNG（头像内嵌元数据）或 JSON（V2 规范）
+
+**3. 长期记忆系统**
+- 对话后**自动抽取**事实 / 偏好 / 事件 / 关系（LLM 抽取 → 向量化存储）
+- **RRF 融合检索**（向量相似度 + FTS5 关键词），跨会话自动注入上下文
+- 记忆管理页：查看 / 手动删除 / **核心记忆锚定**（始终注入）/ 手动添加（`@记住：xxx` 速记）
+- 对话过长时**自动摘要**压缩上下文
+
+**4. 聊天交互**
+- 一对一多轮对话，**流式逐字响应**
+- **重新生成**最后一条回复
+- 聊天中**随时切换角色**（角色切换弹窗）
+
+**5. 世界书（Lorebook）**
+- 关键词触发条目，对话命中时自动注入背景设定；启用/停用/优先级/深度/区分大小写
+
+**6. 界面风格（PC / 手机两套）**
+- **电脑端（macOS App）**：使用 **Electron 桌面应用**（`npm run desktop`），左侧为角色栏、右侧为聊天页，类似 Telegram Desktop；不再是浏览器访问。窗口为原生 macOS 风格（隐藏标题栏 + 红绿灯）。
+- **手机端（iPhone 浏览器）**：微信 / WeChat 风格消息列表首页（顶部「消息」标题 + 搜索 + 列表 + 底部 Tab：消息 / 角色 / 我），点击角色进入聊天页。
+- 支持明暗主题切换。
+
+**7. 非功能**
+- 数据本地存储（SQLite 文件），角色间数据完全隔离
+- 模型无关：OpenAI 兼容（OpenAI / DeepSeek / 通义 / 本地等）+ Gemini，API Key 仅存本机
+- 启动时终端自动打印欢迎语与 **iPhone 局域网访问地址**（电脑端走 App，无需浏览器地址）
+
+## 默认模型配置（已预配置，开箱即用）
+
+项目启动时自动将以下默认配置写入本机数据库（仅补全缺失字段，不覆盖你已填的有效值）：
+
+**对话模型 — DeepSeek**
+- Provider：`openai`（OpenAI 兼容）
+- Base URL：`https://api.deepseek.com/v1`
+- Model：`deepseek-chat`
+
+**Embedding 模型 — 硅基流动（SiliconFlow）**，用于语义向量记忆
+- Base URL：`https://api.siliconflow.cn/v1`
+- Model：`BAAI/bge-large-zh-v1.5`
+
+> 你提供的 DeepSeek、硅基流动 Key 已写入默认配置。另两个 Key（**Novita**、**向量引擎**）暂未接入——请告知用途（如 Novita 作备用 LLM、向量引擎作 Embedding 替代等），我再接入。
+
+可在「设置」中修改或替换为其它服务商 / 模型。
+
+## 技术决策（关键说明）
+
+- **数据库**：采用 Node 内置 `node:sqlite`（需 `--experimental-sqlite` 标志）。原计划用 `better-sqlite3`，但在本机（macOS 12 / Intel x64）原生编译产物缺失、预编译二进制下载失败，故改用零依赖、随 Node 22 自带、且完整支持 **FTS5** 的 `node:sqlite`，彻底规避原生编译风险。
+- **桌面 App 与 node:sqlite 兼容**：当前 Electron 30 内置 Node 20 不含 `node:sqlite`，因此桌面端由 Electron 主进程**另起一个独立 Node 22 子进程**运行 Express 服务，Electron 仅负责窗口渲染，规避版本不兼容。桌面主入口为 `desktop/main.cjs`。
+- **向量检索**：向量以 `Float32Array` 二进制存入 SQLite BLOB，JS 内做余弦相似度；与 FTS5 关键词结果用 **RRF（k=60）** 融合。未配置 Embedding 时自动降级为仅关键词检索。
+- **PNG 元数据**：自实现 tEXt 块读写 + CRC32，无第三方依赖；占位 PNG 用 zlib 现生成，避免手写 base64 出错。
+
+## 如何运行
+
+```bash
+cd mask
+npm run install:all      # 首次：安装后端 + 前端 + Electron 依赖
+```
+
+**电脑端（推荐，桌面 App）**
+```bash
+npm run desktop          # 启动 Electron 桌面应用（左侧角色栏 + 右侧聊天）
+```
+> 桌面 App 会在内部自动拉起本地服务（独立 Node 22 进程，使用 node:sqlite），无需手动起服务。
+
+**手机端（iPhone 浏览器）**
+```bash
+npm start                # 生产：单端口 http://localhost:3000
+# 或 npm run dev          # 开发：前端 :5173 + 后端 :3000
+```
+然后在 iPhone 浏览器访问启动日志里打印的局域网地址，例如 `http://192.168.1.7:3000`。
+
+> 注意：后端服务使用 `node:sqlite`，相关脚本已带 `--experimental-sqlite` 标志，不要直接 `node server/index.js`（桌面 App 由 Electron 内部正确处理）。
+
+启动后终端会打印类似下面的欢迎语与移动端地址：
+
+```
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  欢迎使用 Mask 本地 AI 角色扮演系统
+━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  移动端浏览器访问地址
+    [en1] http://192.168.1.7:3000
+```
+
+首次使用：
+1. 电脑端打开桌面 App（已预配置 DeepSeek + 硅基流动，可直接聊天）。
+2. 「新建角色」或到「角色」页导入角色卡。
+3. 手机端用 iPhone 浏览器打开局域网地址，在微信风格消息列表里点击角色聊天。
+
+## 文件结构
+
+```
+mask/
+├── package.json            # 后端 + Electron 依赖 / 启动脚本
+├── desktop/
+│   ├── main.cjs           # Electron 主进程（CommonJS）：拉起 Node 22 子进程跑服务 + 创建窗口
+│   ├── preload.cjs        # 预加载脚本：暴露 maskDesktop 标记
+│   └── assets/
+│       ├── icon.png       # 应用图标（PNG，窗口与 dock 使用）
+│       └── icon.icns      # 应用图标（ICNS，macOS 打包使用）
+├── server/
+│   ├── index.js           # 入口：路由聚合 / 静态托管 / 监听 / 启动横幅 / 默认配置落库
+│   ├── config.js          # 路径与数据目录
+│   ├── db.js              # node:sqlite schema（含 FTS5）
+│   ├── llm.js             # OpenAI/Gemini 流式对话 + 补全 + 默认配置
+│   ├── embeddings.js      # OpenAI/Gemini 向量化 + 余弦
+│   ├── memoryEngine.js    # 抽取 / RRF 检索 / 锚定 / 摘要
+│   ├── png.js             # tEXt 读写 + CRC32 + 占位 PNG
+│   ├── card.js            # V1/V2 角色卡解析与构建
+│   └── routes/            # characters / chat / memory / lorebook / settings / cards
+└── client/                # React + Vite + Tailwind 前端
+    └── src/
+        ├── api.js, App.jsx, index.css (设计系统)
+        ├── hooks/useMediaQuery.js
+        ├── components/    # Avatar / Modal / Toast / Icons / Sidebar
+        └── pages/         # ChatsPage / Characters / Chat / Editor / Memory / Lorebook / Import / Settings
+```
+
+## 已知限制 / 后续可扩展
+- 记忆抽取与摘要依赖 LLM，未配 Key 时不工作（属预期）。
+- 当前为单机本地使用，无多用户 / 鉴权；如需对外暴露请置于可信网络或加反向代理鉴权。
+- Embedding 暂以 OpenAI 兼容 / Gemini / 硅基流动为主；可后续接入本地向量模型实现完全离线语义检索。
+- 世界书目前按最新用户消息匹配，可扩展为对最近若干轮上下文扫描。
+- 桌面 App 打包（`npm run pack:mac`）使用 `desktop/assets/icon.icns`；`npm run desktop` 开发模式使用 `desktop/assets/icon.png`。
