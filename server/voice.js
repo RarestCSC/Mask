@@ -15,6 +15,8 @@ function extOf(mime) {
   if (m.includes('mp3') || m.includes('mpeg')) return 'mp3';
   if (m.includes('mp4') || m.includes('m4a')) return 'm4a';
   if (m.includes('flac')) return 'flac';
+  if (m.includes('webm')) return 'webm';
+  if (m.includes('ogg')) return 'ogg';
   return 'wav';
 }
 

@@ -9,8 +9,9 @@ function findFfmpeg() {
   return 'ffmpeg';
 }
 
-// 硅基流动 ASR 可直接识别的格式（webm 不在列，需要转 wav）
-const DIRECT = ['audio/wav', 'audio/x-wav', 'audio/mp3', 'audio/mpeg', 'audio/flac', 'audio/m4a', 'audio/x-m4a', 'audio/mp4'];
+// 硅基流动 ASR 可直接识别的格式（SenseVoice 底层 FunASR 用 ffmpeg 解码，webm/mp4 均支持）
+// 实测：m4a(aac) 与 wav 直传成功；webm(opus) 为 Chrome/Electron 录音格式，同样直传
+const DIRECT = ['audio/wav', 'audio/x-wav', 'audio/mp3', 'audio/mpeg', 'audio/flac', 'audio/m4a', 'audio/x-m4a', 'audio/mp4', 'audio/webm', 'audio/ogg'];
 
 export function canDirect(mime) {
   return DIRECT.includes((mime || '').toLowerCase().split(';')[0]);
