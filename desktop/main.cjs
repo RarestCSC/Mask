@@ -15,9 +15,13 @@ let serverProc;
 
 function findNodeBin() {
   if (process.env.MASK_NODE_BIN) return process.env.MASK_NODE_BIN;
-  // 优先使用 WorkBuddy 管理的 Node 22（如果存在）
-  const managed = '/Users/rarestcsc/.workbuddy/binaries/node/versions/22.22.2/bin/node';
-  if (require('node:fs').existsSync(managed)) return managed;
+  const fs = require('node:fs');
+  const candidates = [
+    '/Users/rarestcsc/.workbuddy/binaries/node/versions/22.22.2/bin/node',
+    '/opt/homebrew/bin/node',
+    '/usr/local/bin/node',
+  ];
+  for (const p of candidates) if (fs.existsSync(p)) return p;
   return 'node';
 }
 
@@ -45,6 +49,27 @@ function startServer() {
     const env = { ...process.env };
     delete env.ELECTRON_NO_LISTEN;
     delete env.ELECTRON_RUN_AS_NODE;
+
+    // 打包后：数据目录迁移到用户目录（.app 内只读，SQLite 无法写入）；开发模式保持 server/data
+    if (app.isPackaged) {
+      try {
+        const fs = require('node:fs');
+        const dataDir = path.join(app.getPath('userData'), 'data');
+        const srcDir = path.join(ROOT, 'server', 'data');
+        if (fs.existsSync(srcDir) && !fs.existsSync(path.join(dataDir, 'mask.db'))) {
+          fs.mkdirSync(dataDir, { recursive: true });
+          for (const f of fs.readdirSync(srcDir)) {
+            const s = path.join(srcDir, f);
+            const d = path.join(dataDir, f);
+            try {
+              if (fs.statSync(s).isDirectory()) fs.cpSync(s, d, { recursive: true });
+              else fs.copyFileSync(s, d);
+            } catch { /* 忽略单个文件 */ }
+          }
+        }
+        env.MASK_DATA_DIR = dataDir;
+      } catch (e) { console.error('数据目录迁移失败', e.message); }
+    }
 
     let stderrBuf = '';
     let done = false;

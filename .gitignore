@@ -15,6 +15,10 @@ server/data/*.db-shm
 # 运行时上传的用户头像（非默认角色头像）
 server/data/avatars/user-avatar.png
 
+# 运行时生成的语音/图片（聊天消息附件、生图）
+server/data/audio/
+server/data/images/
+
 # 环境与密钥
 .env
 .env.*

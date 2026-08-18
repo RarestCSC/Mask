@@ -29,6 +29,7 @@ export const api = {
   listConversations: (characterId) => req('GET', `/api/conversations?characterId=${characterId}`),
   createConversation: (characterId) => req('POST', '/api/conversations', { character_id: characterId }),
   getMessages: (convId) => req('GET', `/api/conversations/${convId}/messages`),
+  deleteMessage: (convId, msgId) => req('DELETE', `/api/conversations/${convId}/messages/${msgId}`),
   deleteConversation: (id) => req('DELETE', `/api/conversations/${id}`),
   clearConversations: (characterId) => req('DELETE', `/api/conversations/clear/${characterId}`),
 
@@ -61,18 +62,66 @@ export const api = {
   },
   exportJsonUrl: (id) => `${base}/api/cards/${id}/export/json`,
   exportPngUrl: (id) => `${base}/api/cards/${id}/export/png`,
+
+  // 图片
+  uploadImage: (file) => {
+    const fd = new FormData();
+    fd.append('image', file);
+    return req('POST', '/api/images/upload', fd, true);
+  },
+  describeImage: (file) => {
+    const fd = new FormData();
+    fd.append('image', file);
+    return req('POST', '/api/images/describe', fd, true);
+  },
+  generateImage: (characterId, conversationId, prompt, nsfw) => req('POST', '/api/images/generate', { character_id: characterId, conversation_id: conversationId, prompt, nsfw }),
+  listImages: (characterId) => req('GET', `/api/images/list/${characterId}`),
+
+  // 语音
+  uploadAudio: (blob) => {
+    const fd = new FormData();
+    fd.append('audio', blob);
+    return req('POST', '/api/voice/asr', fd, true);
+  },
+  tts: (text, characterId) => req('POST', '/api/voice/tts', { text, character_id: characterId }),
+  listVoices: () => req('GET', '/api/voice/voices'),
+  uploadVoice: (blob, name) => {
+    const fd = new FormData();
+    fd.append('audio', blob);
+    if (name) fd.append('name', name);
+    return req('POST', '/api/voice/voices/upload', fd, true);
+  },
+  previewVoice: (voice, text) => req('POST', '/api/voice/voices/preview', { voice, text }),
+
+  // 通话
+  startCall: (characterId, conversationId) => req('POST', '/api/voice/call/start', { character_id: characterId, conversation_id: conversationId }),
+  stopCall: (sessionId) => req('POST', `/api/voice/call/${sessionId}/stop`, {}),
+  sendCallAudio: (sessionId, blob, silence) => {
+    const fd = new FormData();
+    if (blob) fd.append('audio', blob);
+    if (silence) fd.append('silence', 'true');
+    return req('POST', `/api/voice/call/${sessionId}/audio`, fd, true);
+  },
 };
 
 export function avatarUrl(avatar) {
   return avatar ? `${base}/api/avatar/${avatar}` : null;
 }
 
+export function imageUrl(file) {
+  return file ? `${base}/api/image/${file}` : null;
+}
+
+export function audioUrl(file) {
+  return file ? `${base}/api/audio/${file}` : null;
+}
+
 // 流式聊天：逐 token 回调
-export async function chatStream({ conversation_id, character_id, message, regenerate }, handlers = {}) {
+export async function chatStream({ conversation_id, character_id, message, regenerate, images, voice }, handlers = {}) {
   const res = await fetch(base + '/api/conversations/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ conversation_id, character_id, message, regenerate }),
+    body: JSON.stringify({ conversation_id, character_id, message, regenerate, images, voice }),
   });
   if (!res.ok || !res.body) {
     let msg = '对话请求失败';
@@ -99,6 +148,35 @@ export async function chatStream({ conversation_id, character_id, message, regen
       else if (data.type === 'done') handlers.onDone?.(data.messages || data.message);
       else if (data.type === 'memory') handlers.onMemory?.(data.count);
       else if (data.type === 'error') handlers.onError?.(data.message);
+    }
+  }
+}
+
+// 通话事件流（SSE）
+export async function callEvents(sessionId, handlers = {}) {
+  const res = await fetch(base + `/api/voice/call/${sessionId}/events`, { headers: { Accept: 'text/event-stream' } });
+  if (!res.ok || !res.body) return;
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let idx;
+    while ((idx = buf.indexOf('\n\n')) >= 0) {
+      const chunk = buf.slice(0, idx);
+      buf = buf.slice(idx + 2);
+      const line = chunk.trim();
+      if (!line.startsWith('data:')) continue;
+      try {
+        const data = JSON.parse(line.slice(5).trim());
+        if (data.type === 'asr') handlers.onAsr?.(data.text);
+        else if (data.type === 'audio') handlers.onAudio?.(data);
+        else if (data.type === 'text') handlers.onText?.(data.text);
+        else if (data.type === 'done') handlers.onDone?.();
+        else if (data.type === 'error') handlers.onError?.(data.message);
+      } catch {}
     }
   }
 }

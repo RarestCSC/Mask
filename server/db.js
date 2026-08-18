@@ -90,6 +90,42 @@ CREATE TABLE IF NOT EXISTS lorebook (
 // 迁移：为旧数据库添加 nsfw 列
 try { db.exec('ALTER TABLE characters ADD COLUMN nsfw INTEGER DEFAULT 0'); } catch (e) { /* 列已存在则忽略 */ }
 
+// v2 迁移：消息类型 + 角色未成年/音色字段（幂等）
+try { db.exec("ALTER TABLE messages ADD COLUMN type TEXT DEFAULT 'text'"); } catch (e) { /* 已存在 */ }
+try { db.exec('ALTER TABLE characters ADD COLUMN minor INTEGER DEFAULT 0'); } catch (e) { /* 已存在 */ }
+try { db.exec('ALTER TABLE characters ADD COLUMN voice TEXT'); } catch (e) { /* 已存在 */ }
+
+// v2 新表：生图记录 + 自定义音色
+db.exec(`
+CREATE TABLE IF NOT EXISTS image_gens (
+  id              TEXT PRIMARY KEY,
+  character_id    TEXT NOT NULL,
+  conversation_id TEXT,
+  message_id      TEXT,
+  prompt          TEXT,
+  negative_prompt TEXT,
+  provider        TEXT,
+  model           TEXT,
+  size            TEXT,
+  nsfw            INTEGER DEFAULT 0,
+  file            TEXT,
+  status          TEXT DEFAULT 'done',
+  error           TEXT,
+  created_at      INTEGER,
+  FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS voices (
+  id           TEXT PRIMARY KEY,
+  name         TEXT NOT NULL,
+  character_id TEXT,
+  uri          TEXT,
+  file         TEXT,
+  provider     TEXT DEFAULT 'siliconflow',
+  created_at   INTEGER
+);
+`);
+
 // 设置读写辅助
 export function getSetting(key, fallback = null) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
@@ -100,6 +136,14 @@ export function getSetting(key, fallback = null) {
 export function setSetting(key, value) {
   const v = JSON.stringify(value);
   db.prepare('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, v);
+}
+
+// 一次性安全网：把已知未成年角色标记为 minor=1（仅首次执行，之后用户可在编辑器里自由改回）
+if (getSetting('minor_migrated') !== true) {
+  try {
+    db.exec("UPDATE characters SET minor=1 WHERE (name='林月' OR description LIKE '%高二%' OR description LIKE '%未成年%')");
+  } catch (e) { /* 忽略 */ }
+  setSetting('minor_migrated', true);
 }
 
 export default db;

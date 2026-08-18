@@ -4,7 +4,7 @@ import cors from 'cors';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { PORT, HOST, AVATARS_DIR, ROOT } from './config.js';
+import { PORT, HOST, AVATARS_DIR, AUDIO_DIR, IMAGES_DIR, ROOT } from './config.js';
 
 import characters from './routes/characters.js';
 import conversations from './routes/chat.js';
@@ -13,6 +13,8 @@ import lorebook from './routes/lorebook.js';
 import settings from './routes/settings.js';
 import profile from './routes/profile.js';
 import cards from './routes/cards.js';
+import images from './routes/images.js';
+import voice from './routes/voice.js';
 import { ensureDefaultConfig } from './llm.js';
 
 const app = express();
@@ -30,6 +32,30 @@ app.get('/api/avatar/:name', (req, res) => {
   fs.createReadStream(fp).pipe(res);
 });
 
+// 音频（语音消息/通话）
+const AUDIO_TYPES = { mp3: 'audio/mpeg', wav: 'audio/wav', webm: 'audio/webm' };
+app.get('/api/audio/:name', (req, res) => {
+  const name = req.params.name;
+  if (!/^[\w-]+\.(mp3|wav|webm)$/i.test(name)) return res.status(400).end();
+  const fp = path.join(AUDIO_DIR, name);
+  if (!fs.existsSync(fp)) return res.status(404).end();
+  const ext = name.split('.').pop().toLowerCase();
+  res.setHeader('Content-Type', AUDIO_TYPES[ext] || 'application/octet-stream');
+  fs.createReadStream(fp).pipe(res);
+});
+
+// 图片（聊天图片/生成图）
+const IMAGE_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
+app.get('/api/image/:name', (req, res) => {
+  const name = req.params.name;
+  if (!/^[\w-]+\.(png|jpe?g|webp|gif)$/i.test(name)) return res.status(400).end();
+  const fp = path.join(IMAGES_DIR, name);
+  if (!fs.existsSync(fp)) return res.status(404).end();
+  const ext = name.split('.').pop().toLowerCase();
+  res.setHeader('Content-Type', IMAGE_TYPES[ext] || 'application/octet-stream');
+  fs.createReadStream(fp).pipe(res);
+});
+
 // 启动时确保预置模型/Embedding 配置已落库（DeepSeek 对话 + 硅基流动 Embedding）
 ensureDefaultConfig();
 
@@ -40,6 +66,8 @@ app.use('/api/lorebook', lorebook);
 app.use('/api/settings', settings);
 app.use('/api/profile', profile);
 app.use('/api/cards', cards);
+app.use('/api/images', images);
+app.use('/api/voice', voice);
 
 // 生产：托管前端构建产物（构建输出位于项目根 dist，而非 server/dist）
 const dist = path.join(ROOT, '..', 'dist');

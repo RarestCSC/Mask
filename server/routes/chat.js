@@ -1,20 +1,25 @@
 // 会话管理与流式聊天（含记忆检索、世界书注入、自动记忆抽取、摘要压缩）
 import express from 'express';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import db from '../db.js';
 import { streamChat, getModelConfig, complete } from '../llm.js';
 import { retrieveMemories } from '../memoryEngine.js';
 import { extractMemories, summarize } from '../memoryEngine.js';
+import { IMAGES_DIR, AUDIO_DIR } from '../config.js';
+import { describeImage } from '../media.js';
+import { synthesize, getCharacterVoice, resolveVoiceId } from '../voice.js';
 
 const router = express.Router();
 
-function getChar(id) {
+export function getChar(id) {
   const r = db.prepare('SELECT * FROM characters WHERE id=?').get(id);
   return r ? { ...r, tags: JSON.parse(r.tags || '[]') } : null;
 }
 
 // 世界书匹配：检测用户消息中是否出现关键词
-function matchLorebook(characterId, text) {
+export function matchLorebook(characterId, text) {
   const entries = db.prepare('SELECT * FROM lorebook WHERE character_id=? AND enabled=1').all(characterId);
   const hay = (text || '').toLowerCase();
   const hits = [];
@@ -30,7 +35,7 @@ function matchLorebook(characterId, text) {
   return hits.map((h) => h.content);
 }
 
-function buildSystem(char, memories, lore, summary) {
+export function buildSystem(char, memories, lore, summary) {
   // 行为规则必须放在最前面，优先级高于角色设定本身，避免被角色卡带偏成「剧情生成器」
   let sys = `【最高优先级·语言】本应用界面与用户均为中文。即使用户或角色卡原文是英文，你也必须用中文回复用户。绝不可用英文回复。`;
   sys += `\n【对话模式】你正在与「用户」进行一对一的角色扮演对话。用户发来的每一条消息，都是直接对你（${char.name}）说的话，你必须以 ${char.name} 的口吻，直接、具体地回应这条消息。`;
@@ -52,7 +57,7 @@ function buildSystem(char, memories, lore, summary) {
 }
 
 // 把长文本按「每段不超过 maxLen 字、优先在句号处切分」拆成多段
-function splitTextSegments(text, maxLen = 50) {
+export function splitTextSegments(text, maxLen = 50) {
   if (!text || text.length <= maxLen) return [text];
   // 按句子切分：捕获句子及末尾标点
   const sentences = (text.match(/[^.。！？!?]+[.。！？!?]*/g) || []).map((s) => s.trim()).filter(Boolean);
@@ -141,6 +146,12 @@ router.delete('/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+// 删除单条消息
+router.delete('/:id/messages/:msgId', (req, res) => {
+  const r = db.prepare('DELETE FROM messages WHERE id=? AND conversation_id=?').run(req.params.msgId, req.params.id);
+  res.json({ ok: r.changes > 0 });
+});
+
 // 清空某角色的全部聊天记录（删除所有会话，消息经外键 ON DELETE CASCADE 级联删除）
 router.delete('/clear/:characterId', (req, res) => {
   db.prepare('DELETE FROM conversations WHERE character_id=?').run(req.params.characterId);
@@ -149,9 +160,12 @@ router.delete('/clear/:characterId', (req, res) => {
 
 // 流式聊天
 router.post('/chat', async (req, res) => {
-  const { conversation_id, character_id, message, regenerate } = req.body;
+  const { conversation_id, character_id, message, regenerate, images, voice } = req.body;
   const char = getChar(character_id);
   if (!char) return res.status(404).json({ error: '角色不存在' });
+  const imageList = Array.isArray(images) ? images : [];
+  const voiceMeta = (voice && voice.file) ? voice : null;
+  if (!(message || '').trim() && !imageList.length && !voiceMeta) return res.status(400).json({ error: '消息不能为空' });
 
   let conv = conversation_id ? db.prepare('SELECT * FROM conversations WHERE id=?').get(conversation_id) : null;
   let convCreated = false;
@@ -186,23 +200,51 @@ router.post('/chat', async (req, res) => {
     for (const id of toDelete) db.prepare('DELETE FROM messages WHERE id=?').run(id);
   }
 
-  // 用户消息按每段 ≤50 字拆分保存（优先在句号处切分）
-  const userSegments = splitTextSegments(message || '', 50);
+  // 图片：逐张识图后存为 image 消息；文本：按每段 ≤50 字拆分存为 text 消息
   const userMsgIds = [];
-  for (const seg of userSegments) {
+  const imageCaptions = [];
+  for (const img of imageList) {
+    let caption = '';
+    if (img && img.file) {
+      const fp = path.join(IMAGES_DIR, img.file);
+      if (fs.existsSync(fp)) {
+        try { caption = await describeImage(fs.readFileSync(fp), img.mime); }
+        catch (e) { console.error('识图失败', e.message); }
+      }
+    }
     const id = crypto.randomUUID();
     userMsgIds.push(id);
-    db.prepare('INSERT INTO messages(id,conversation_id,character_id,role,content,created_at) VALUES(?,?,?,?,?,?)')
-      .run(id, conv.id, character_id, 'user', seg, Date.now());
+    const meta = JSON.stringify({ file: img.file || '', mime: img.mime || '', caption });
+    db.prepare('INSERT INTO messages(id,conversation_id,character_id,role,content,type,created_at,meta) VALUES(?,?,?,?,?,?,?,?)')
+      .run(id, conv.id, character_id, 'user', caption || '[图片]', 'image', Date.now(), meta);
+    imageCaptions.push(caption || '[图片]');
+  }
+  if (voiceMeta) {
+    const id = crypto.randomUUID();
+    userMsgIds.push(id);
+    const meta = JSON.stringify({ file: voiceMeta.file, mime: voiceMeta.mime || '', dur: voiceMeta.dur || 0 });
+    db.prepare('INSERT INTO messages(id,conversation_id,character_id,role,content,type,created_at,meta) VALUES(?,?,?,?,?,?,?,?)')
+      .run(id, conv.id, character_id, 'user', (message || '').trim() || '[语音]', 'voice', Date.now(), meta);
+  } else if ((message || '').trim()) {
+    const userSegments = splitTextSegments(message, 50);
+    for (const seg of userSegments) {
+      const id = crypto.randomUUID();
+      userMsgIds.push(id);
+      db.prepare('INSERT INTO messages(id,conversation_id,character_id,role,content,type,created_at) VALUES(?,?,?,?,?,?,?)')
+        .run(id, conv.id, character_id, 'user', seg, 'text', Date.now());
+    }
   }
 
   // 上下文：记忆 + 世界书 + 摘要
-  const recentUser = message || '';
+  const recentUser = ((message || '') + (imageCaptions.length ? ' ' + imageCaptions.join(' ') : '')).trim();
   const [memories, lore] = await Promise.all([
     retrieveMemories(character_id, recentUser, { limit: 8 }),
     Promise.resolve(matchLorebook(character_id, recentUser)),
   ]);
   const sys = buildSystem(char, memories, lore, conv.summary);
+  if (imageCaptions.length) {
+    sys += `\n\n【用户刚发来图片，内容描述】${imageCaptions.map((c, i) => `\n图${i + 1}：${c}`).join('')}\n请结合图片内容自然回应。`;
+  }
 
   const history = db.prepare("SELECT role,content FROM messages WHERE conversation_id=? AND role!='system' ORDER BY created_at ASC").all(conv.id);
   const llmMessages = [{ role: 'system', content: sys }, ...history.map((m) => ({ role: m.role, content: m.content }))];
@@ -227,14 +269,35 @@ router.post('/chat', async (req, res) => {
     return res.end();
   }
 
-  // AI 回复按每段 ≤50 字拆分保存并推送（优先在句号处切分，允许一次发多条）
-  const asstSegments = splitTextSegments(full, 50);
-  const asstMessages = [];
-  for (const seg of asstSegments) {
-    const id = crypto.randomUUID();
-    db.prepare('INSERT INTO messages(id,conversation_id,character_id,role,content,created_at) VALUES(?,?,?,?,?,?)')
-      .run(id, conv.id, character_id, 'assistant', seg, Date.now());
-    asstMessages.push({ id, role: 'assistant', content: seg });
+  // AI 回复：若角色开启语音回复则合成语音消息，否则按每段 ≤50 字拆分存文本
+  const cv = getCharacterVoice(character_id);
+  const wantVoiceReply = !!(cv && cv.replyVoice && full.trim());
+  let asstMessages = [];
+  let voiceReplyFailed = false;
+  if (wantVoiceReply) {
+    try {
+      const cfg = getModelConfig();
+      const buf = await synthesize(full, resolveVoiceId(cv, cfg), cv.speed || 1);
+      const audioFile = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}.mp3`;
+      fs.writeFileSync(path.join(AUDIO_DIR, audioFile), buf);
+      const id = crypto.randomUUID();
+      const meta = JSON.stringify({ file: audioFile, mime: 'audio/mpeg', dur: 0, text: full });
+      db.prepare('INSERT INTO messages(id,conversation_id,character_id,role,content,type,created_at,meta) VALUES(?,?,?,?,?,?,?,?)')
+        .run(id, conv.id, character_id, 'assistant', full, 'voice', Date.now(), meta);
+      asstMessages.push({ id, role: 'assistant', type: 'voice', content: full, meta });
+    } catch (e) {
+      console.error('语音回复失败，回退文本', e.message);
+      voiceReplyFailed = true;
+    }
+  }
+  if (!wantVoiceReply || voiceReplyFailed) {
+    const asstSegments = splitTextSegments(full, 50);
+    for (const seg of asstSegments) {
+      const id = crypto.randomUUID();
+      db.prepare('INSERT INTO messages(id,conversation_id,character_id,role,content,created_at) VALUES(?,?,?,?,?,?)')
+        .run(id, conv.id, character_id, 'assistant', seg, Date.now());
+      asstMessages.push({ id, role: 'assistant', content: seg });
+    }
   }
   db.prepare('UPDATE conversations SET message_count=message_count+?, updated_at=? WHERE id=?').run(asstMessages.length, Date.now(), conv.id);
 

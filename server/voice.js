@@ -1,0 +1,87 @@
+// 语音能力：ASR（语音转文字）+ TTS（文字转语音）+ 自定义音色（硅基流动）
+import db from './db.js';
+import { SF_BASE, getSiliconflowKey, getModelConfig } from './llm.js';
+import { toWavIfNeeded } from './audio.js';
+
+function sfKey() {
+  const k = getSiliconflowKey();
+  if (!k) throw new Error('未配置硅基流动 API Key，无法使用语音功能');
+  return k;
+}
+
+function extOf(mime) {
+  const m = (mime || '').toLowerCase().split(';')[0];
+  if (m.includes('wav')) return 'wav';
+  if (m.includes('mp3') || m.includes('mpeg')) return 'mp3';
+  if (m.includes('mp4') || m.includes('m4a')) return 'm4a';
+  if (m.includes('flac')) return 'flac';
+  return 'wav';
+}
+
+// ASR：音频 → 文本
+export async function transcribe(buffer, mime) {
+  const { buffer: buf, mime: m } = await toWavIfNeeded(buffer, mime);
+  const cfg = getModelConfig();
+  const fd = new FormData();
+  fd.append('file', new Blob([buf], { type: m }), `audio.${extOf(m)}`);
+  fd.append('model', cfg.asrModel || 'FunAudioLLM/SenseVoiceSmall');
+  const res = await fetch(`${SF_BASE}/audio/transcriptions`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${sfKey()}` },
+    body: fd,
+  });
+  if (!res.ok) throw new Error(`语音识别失败 ${res.status}: ${await res.text()}`);
+  const data = await res.json();
+  return data.text || '';
+}
+
+// TTS：文本 → mp3 Buffer
+export async function synthesize(text, voiceId, speed = 1) {
+  const cfg = getModelConfig();
+  const model = cfg.ttsModel || 'FunAudioLLM/CosyVoice2-0.5B';
+  // 预置音色需带模型前缀（如 FunAudioLLM/CosyVoice2-0.5B:alex）；自定义音色 uri（speech:...）已含冒号，直接用
+  let voice = voiceId || cfg.ttsVoice || 'alex';
+  if (!voice.includes(':')) voice = `${model}:${voice}`;
+  const res = await fetch(`${SF_BASE}/audio/speech`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${sfKey()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model,
+      input: text,
+      voice,
+      response_format: 'mp3',
+      speed,
+    }),
+  });
+  if (!res.ok) throw new Error(`语音合成失败 ${res.status}: ${await res.text()}`);
+  return Buffer.from(await res.arrayBuffer());
+}
+
+// 自定义音色：上传参考音频 → 返回 uri
+export async function uploadCustomVoice(buffer, mime) {
+  const fd = new FormData();
+  fd.append('file', new Blob([buffer], { type: mime || 'audio/wav' }), `ref.${extOf(mime)}`);
+  const res = await fetch(`${SF_BASE}/uploads/audio/voice`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${sfKey()}` },
+    body: fd,
+  });
+  if (!res.ok) throw new Error(`音色上传失败 ${res.status}: ${await res.text()}`);
+  const data = await res.json();
+  return data.uri || '';
+}
+
+// 读取角色音色配置：{ voice, uri, speed, replyVoice }
+export function getCharacterVoice(charId) {
+  if (!charId) return null;
+  const c = db.prepare('SELECT voice FROM characters WHERE id=?').get(charId);
+  if (!c || !c.voice) return null;
+  try { return JSON.parse(c.voice); } catch { return null; }
+}
+
+// 解析最终音色 id：自定义音色用 uri，预置音色用名字
+export function resolveVoiceId(cv, cfg) {
+  if (cv && cv.voice === 'custom' && cv.uri) return cv.uri;
+  if (cv && cv.voice && cv.voice !== 'custom') return cv.voice;
+  return (cfg && cfg.ttsVoice) || 'alex';
+}

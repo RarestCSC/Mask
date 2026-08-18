@@ -18,7 +18,9 @@ function saveAvatar(buffer) {
 
 function rowToChar(r) {
   if (!r) return null;
-  return { ...r, tags: JSON.parse(r.tags || '[]'), nsfw: !!r.nsfw };
+  let voice = null;
+  if (r.voice) { try { voice = JSON.parse(r.voice); } catch { voice = null; } }
+  return { ...r, tags: JSON.parse(r.tags || '[]'), nsfw: !!r.nsfw, minor: !!r.minor, voice };
 }
 
 // 列表 + 搜索（附带该角色最新消息用于消息列表预览）
@@ -61,13 +63,15 @@ function upsert(body, id, avatarFile) {
     spec: body.spec || 'v2',
     talkativeness: parseFloat(body.talkativeness || 0.5),
     nsfw: body.nsfw === '1' || body.nsfw === 'true' || body.nsfw === true || body.nsfw === 1 ? 1 : 0,
+    minor: body.minor === '1' || body.minor === 'true' || body.minor === true || body.minor === 1 ? 1 : 0,
+    voice: body.voice ? (typeof body.voice === 'string' ? body.voice : JSON.stringify(body.voice)) : null,
     updated_at: now,
   };
   if (id) {
-    db.prepare(`UPDATE characters SET name=@name,display_name=@display_name,avatar=@avatar,description=@description,personality=@personality,scenario=@scenario,first_mes=@first_mes,mes_example=@mes_example,creator=@creator,tags=@tags,spec=@spec,talkativeness=@talkativeness,nsfw=@nsfw,updated_at=@updated_at WHERE id=@id`)
+    db.prepare(`UPDATE characters SET name=@name,display_name=@display_name,avatar=@avatar,description=@description,personality=@personality,scenario=@scenario,first_mes=@first_mes,mes_example=@mes_example,creator=@creator,tags=@tags,spec=@spec,talkativeness=@talkativeness,nsfw=@nsfw,minor=@minor,voice=@voice,updated_at=@updated_at WHERE id=@id`)
       .run(base);
   } else {
-    db.prepare(`INSERT INTO characters(id,name,display_name,avatar,description,personality,scenario,first_mes,mes_example,creator,tags,spec,talkativeness,nsfw,created_at,updated_at) VALUES(@id,@name,@display_name,@avatar,@description,@personality,@scenario,@first_mes,@mes_example,@creator,@tags,@spec,@talkativeness,@nsfw,@created_at,@updated_at)`)
+    db.prepare(`INSERT INTO characters(id,name,display_name,avatar,description,personality,scenario,first_mes,mes_example,creator,tags,spec,talkativeness,nsfw,minor,voice,created_at,updated_at) VALUES(@id,@name,@display_name,@avatar,@description,@personality,@scenario,@first_mes,@mes_example,@creator,@tags,@spec,@talkativeness,@nsfw,@minor,@voice,@created_at,@updated_at)`)
       .run({ ...base, created_at: now });
   }
   return db.prepare('SELECT * FROM characters WHERE id=?').get(base.id);

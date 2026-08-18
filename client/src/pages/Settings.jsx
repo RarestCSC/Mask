@@ -6,7 +6,7 @@ import useUserProfile from '../hooks/useUserProfile.js';
 import Avatar from '../components/Avatar.jsx';
 import Icon from '../components/Icons.jsx';
 
-const DEF = { provider: 'openai', baseUrl: 'https://api.deepseek.com/v1', apiKey: '', model: 'deepseek-chat', temperature: 0.9, maxTokens: 2048, embProvider: 'openai', embBaseUrl: '', embApiKey: '', embModel: 'text-embedding-3-small' };
+const DEF = { provider: 'openai', baseUrl: 'https://api.deepseek.com/v1', apiKey: '', model: 'deepseek-chat', temperature: 0.9, maxTokens: 2048, embProvider: 'openai', embBaseUrl: '', embApiKey: '', embModel: 'text-embedding-3-small', sfApiKey: '', ttsModel: 'FunAudioLLM/CosyVoice2-0.5B', ttsVoice: 'alex', asrModel: 'FunAudioLLM/SenseVoiceSmall', visionModel: 'Qwen/Qwen3-VL-8B-Instruct', imgModel: 'Qwen/Qwen-Image', nsfwImgApiKey: '', nsfwImgModel: 'nsfw', allowNsfwGen: false };
 
 function fileToPngDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -120,6 +120,20 @@ export default function Settings() {
           </>
         )}
         <div className="field-hint" style={{ marginBottom: 16 }}>语义检索状态：{embReady ? <b style={{ color: 'var(--accent-strong)' }}>已启用（向量 + 关键词混合）</b> : <b>未启用（仅关键词记忆）</b>}</div>
+
+        <div className="section-title" style={{ fontSize: 19, marginTop: 26, marginBottom: 12 }}>语音 / 图片（硅基流动）</div>
+        <div className="field"><label>硅基流动 API Key（语音/识图/生图）</label><input className="input" type="password" value={cfg.sfApiKey} onChange={(e) => set('sfApiKey', e.target.value)} placeholder="sk-...（留空则复用 Embedding Key）" /></div>
+        <div className="field"><label>语音合成模型（TTS）</label><input className="input" value={cfg.ttsModel} onChange={(e) => set('ttsModel', e.target.value)} /></div>
+        <div className="field"><label>语音识别模型（ASR）</label><input className="input" value={cfg.asrModel} onChange={(e) => set('asrModel', e.target.value)} /></div>
+        <div className="field"><label>识图模型（视觉）</label><input className="input" value={cfg.visionModel} onChange={(e) => set('visionModel', e.target.value)} /></div>
+        <div className="field"><label>生图模型</label><input className="input" value={cfg.imgModel} onChange={(e) => set('imgModel', e.target.value)} placeholder="Qwen/Qwen-Image" /></div>
+
+        <div className="section-title" style={{ fontSize: 19, marginTop: 26, marginBottom: 12 }}>NSFW 生图（可选）</div>
+        <div className="field"><label>无审核生图 API Key（stablediffusionapi.com）</label><input className="input" type="password" value={cfg.nsfwImgApiKey} onChange={(e) => set('nsfwImgApiKey', e.target.value)} placeholder="留空则 NSFW 生图不可用" /></div>
+        <div className="field" style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <input id="allowNsfwGen" type="checkbox" checked={!!cfg.allowNsfwGen} onChange={(e) => set('allowNsfwGen', e.target.checked)} />
+          <label htmlFor="allowNsfwGen" style={{ marginBottom: 0 }}>开启 NSFW 生图（仅对成年角色生效）</label>
+        </div>
 
         <button className="btn btn-primary" onClick={save} disabled={saving}>{saving ? '保存中…' : <><Icon name="check" size={15} /> 保存设置</>}</button>
 

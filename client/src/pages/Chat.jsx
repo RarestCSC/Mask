@@ -2,11 +2,16 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import useMediaQuery from '../hooks/useMediaQuery.js';
 import useUserProfile from '../hooks/useUserProfile.js';
-import { api, chatStream } from '../api.js';
+import { api, chatStream, imageUrl } from '../api.js';
 import { useToast } from '../components/Toast.jsx';
 import Avatar from '../components/Avatar.jsx';
 import Icon from '../components/Icons.jsx';
 import Modal from '../components/Modal.jsx';
+import ImageLightbox from '../components/ImageLightbox.jsx';
+import VoiceBubble from '../components/VoiceBubble.jsx';
+import CallScreen from '../components/CallScreen.jsx';
+import ImageGallery from '../components/ImageGallery.jsx';
+import useMediaRecorder from '../hooks/useMediaRecorder.js';
 
 // 移动端左边缘右滑返回手势
 function useSwipeBack(onBack) {
@@ -48,6 +53,25 @@ function useSwipeBack(onBack) {
   }, [onBack]);
 }
 
+function safeMeta(m) {
+  if (!m) return {};
+  if (typeof m === 'object') return m;
+  try { return JSON.parse(m); } catch { return {}; }
+}
+
+function formatTimeSep(ts) {
+  const d = new Date(ts);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const thatDay = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const diffDays = Math.round((today - thatDay) / 86400000);
+  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  if (diffDays === 0) return hm;
+  if (diffDays === 1) return `昨天 ${hm}`;
+  if (diffDays < 7) return `星期${'日一二三四五六'[d.getDay()]} ${hm}`;
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+}
+
 export default function Chat() {
   const { characterId } = useParams();
   const navigate = useNavigate();
@@ -63,9 +87,19 @@ export default function Chat() {
   const [switchOpen, setSwitchOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [allChars, setAllChars] = useState([]);
+  const [lightbox, setLightbox] = useState(null);
+  const [inCall, setInCall] = useState(false);
+  const [genOpen, setGenOpen] = useState(false);
+  const [genPrompt, setGenPrompt] = useState('');
+  const [genNsfw, setGenNsfw] = useState(false);
+  const [genLoading, setGenLoading] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
   const { profile } = useUserProfile();
+  const recorder = useMediaRecorder();
   const bottomRef = useRef();
   const textRef = useRef();
+  const fileInputRef = useRef();
+  useEffect(() => { if (recorder.error) toast(recorder.error, 'err'); }, [recorder.error]);
   useSwipeBack(() => navigate('/'));
 
   const loadChar = () => api.getCharacter(characterId).then(setCharacter).catch((e) => toast(e.message, 'err'));
@@ -88,7 +122,7 @@ export default function Chat() {
     const lastKey = `mask:lastConv:${characterId}`;
     if (!id) { setMessages([]); localStorage.removeItem(lastKey); return; }
     localStorage.setItem(lastKey, id);
-    api.getMessages(id).then(setMessages).catch((e) => toast(e.message, 'err'));
+    api.getMessages(id).then((list) => setMessages(list.map((m) => ({ ...m, meta: safeMeta(m.meta) })))).catch((e) => toast(e.message, 'err'));
   };
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, streaming]);
@@ -104,9 +138,9 @@ export default function Chat() {
           .then(() => toast('已记住：' + m[1].trim())).catch((e) => toast(e.message, 'err'));
         setInput(''); return;
       }
-      setMessages((ms) => [...ms, { id: 'u' + Date.now(), role: 'user', content: text }]);
+      setMessages((ms) => [...ms, { id: 'u' + Date.now(), role: 'user', content: text, created_at: Date.now() }]);
       setInput('');
-      streamChat(text, null);
+      streamChat(text);
     } else {
       const lastUser = [...messages].reverse().find((m) => m.role === 'user');
       setMessages((ms) => {
@@ -118,12 +152,12 @@ export default function Chat() {
     }
   };
 
-  const streamChat = (text, regenerate) => {
+  const streamChat = (text, regenerate = false, images = null, voice = null) => {
     setStreaming(true);
     setMessages((ms) => [...ms, { id: 'tmp', role: 'assistant', content: '', _ph: true }]);
     let acc = '';
     chatStream(
-      { conversation_id: convId, character_id: characterId, message: text, regenerate },
+      { conversation_id: convId, character_id: characterId, message: text, regenerate, images, voice },
       {
         onConv: (id) => { setConvId(id); localStorage.setItem(`mask:lastConv:${characterId}`, id); },
         onToken: (t) => { acc += t; setMessages((ms) => ms.map((m) => (m.id === 'tmp' ? { ...m, content: acc } : m))); },
@@ -131,7 +165,7 @@ export default function Chat() {
           const list = Array.isArray(payload) ? payload : (payload ? [payload] : []);
           setMessages((ms) => {
             const kept = ms.filter((m) => m.id !== 'tmp');
-            list.forEach((msg, i) => kept.push({ ...msg, _last: i === list.length - 1 }));
+            list.forEach((msg, i) => kept.push({ ...msg, meta: safeMeta(msg.meta), _last: i === list.length - 1 }));
             return kept;
           });
           setStreaming(false);
@@ -161,6 +195,75 @@ export default function Chat() {
       .catch((e) => toast(e.message, 'err'));
   };
 
+  const sendImage = async (file) => {
+    if (streaming) return;
+    const tmpId = 'img' + Date.now();
+    setMessages((ms) => [...ms, { id: tmpId, role: 'user', type: 'image', content: '[图片]', meta: { file: null, mime: file.type, caption: '' }, created_at: Date.now() }]);
+    try {
+      const up = await api.uploadImage(file);
+      setMessages((ms) => ms.map((m) => m.id === tmpId ? { ...m, meta: { ...m.meta, file: up.file, mime: up.mime } } : m));
+      streamChat('', false, [{ file: up.file, mime: up.mime }]);
+    } catch (e) {
+      toast(e.message, 'err');
+      setMessages((ms) => ms.filter((m) => m.id !== tmpId));
+    }
+  };
+
+  const onPickImage = (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (f) sendImage(f);
+  };
+
+  const toggleVoice = async () => {
+    if (streaming) return;
+    if (recorder.recording) {
+      try {
+        const { blob, dur } = await recorder.stop();
+        await sendVoiceBlob(blob, dur);
+      } catch (e) { toast(e.message, 'err'); }
+    } else {
+      recorder.start();
+    }
+  };
+
+  const sendVoiceBlob = async (blob, dur) => {
+    const tmpId = 'voice' + Date.now();
+    setMessages((ms) => [...ms, { id: tmpId, role: 'user', type: 'voice', content: '', meta: { file: null, mime: blob.type, dur }, created_at: Date.now() }]);
+    try {
+      const up = await api.uploadAudio(blob);
+      setMessages((ms) => ms.map((m) => m.id === tmpId ? { ...m, content: up.text || '[语音]', meta: { ...m.meta, file: up.file } } : m));
+      streamChat(up.text || '', false, null, { file: up.file, mime: up.mime || blob.type, dur });
+    } catch (e) {
+      toast(e.message, 'err');
+      setMessages((ms) => ms.filter((m) => m.id !== tmpId));
+    }
+  };
+
+  const doGenerate = async () => {
+    if (genLoading) return;
+    setGenLoading(true);
+    try {
+      const r = await api.generateImage(characterId, convId, genPrompt.trim() || null, genNsfw);
+      setMessages((ms) => [...ms, { ...r.message, meta: safeMeta(r.message.meta), _last: true }]);
+      setGenPrompt('');
+      setGenOpen(false);
+      toast('图片已生成');
+    } catch (e) { toast(e.message, 'err'); } finally { setGenLoading(false); }
+  };
+
+  const copyMessage = (text) => {
+    navigator.clipboard?.writeText(text).then(() => toast('已复制')).catch(() => toast('复制失败', 'err'));
+  };
+
+  const deleteMessage = (id) => {
+    if (!confirm('删除这条消息？')) return;
+    if (!convId) { setMessages((ms) => ms.filter((m) => m.id !== id)); return; }
+    api.deleteMessage(convId, id)
+      .then(() => setMessages((ms) => ms.filter((m) => m.id !== id)))
+      .catch((e) => toast(e.message, 'err'));
+  };
+
   if (!character) return <div className="empty"><div>加载中…</div></div>;
 
   return (
@@ -179,6 +282,7 @@ export default function Chat() {
             <button className="btn btn-icon btn-ghost" title="刷新" onClick={() => window.location.reload()}><Icon name="refresh" size={18} /></button>
           </>
         )}
+        <button className="btn btn-icon btn-ghost" title="语音通话" onClick={() => setInCall(true)}><Icon name="phone" size={20} /></button>
         <button className="btn btn-icon btn-ghost" title="更多" onClick={() => setMenuOpen(true)}><Icon name="more" size={20} /></button>
       </div>
 
@@ -191,39 +295,72 @@ export default function Chat() {
             <div className="bubble bot">{character.first_mes || `你好，我是${character.name}。有什么想聊的？`}</div>
           </div>
         )}
-        {messages.map((m) => (
-          <div key={m.id} className={`msg-row ${m.role === 'user' ? 'user' : 'bot'}`}>
-            <button
-              className="avatar-tap"
-              title={m.role === 'user' ? '编辑我的资料' : '编辑角色'}
-              onClick={() => navigate(m.role === 'user' ? '/settings' : `/editor/${characterId}`)}
-            >
-              <Avatar
-                avatar={m.role === 'user' ? profile.avatar : character.avatar}
-                name={m.role === 'user' ? profile.nickname : character.name}
-                size={36}
-                className={m.role === 'user' ? 'msg-user-avatar' : ''}
-              />
-            </button>
-            <div className="msg-bubble-wrap">
-              <div className={`bubble ${m.role === 'user' ? 'user' : 'bot'}`}>
-                {m.content || (m._ph ? <span className="typing"><span /><span /><span /></span> : '')}
-              </div>
-              {m.role === 'assistant' && !m._ph && (
-                <div className="msg-actions" style={{ justifyContent: 'flex-end' }}>
-                  <button className="btn btn-icon btn-ghost btn-sm" title="重新生成" disabled={streaming} onClick={() => send(true)}><Icon name="refresh" size={14} /></button>
+        {messages.map((m, i) => {
+          const meta = safeMeta(m.meta);
+          const isImage = m.type === 'image';
+          const prev = messages[i - 1];
+          const showSep = m.created_at && (!prev || m.created_at - prev.created_at > 5 * 60 * 1000);
+          return (
+            <React.Fragment key={m.id}>
+              {showSep && <div className="time-sep">{formatTimeSep(m.created_at)}</div>}
+              <div className={`msg-row ${m.role === 'user' ? 'user' : 'bot'}`}>
+                <button
+                  className="avatar-tap"
+                  title={m.role === 'user' ? '编辑我的资料' : '编辑角色'}
+                  onClick={() => navigate(m.role === 'user' ? '/settings' : `/editor/${characterId}`)}
+                >
+                  <Avatar
+                    avatar={m.role === 'user' ? profile.avatar : character.avatar}
+                    name={m.role === 'user' ? profile.nickname : character.name}
+                    size={36}
+                    className={m.role === 'user' ? 'msg-user-avatar' : ''}
+                  />
+                </button>
+                <div className="msg-bubble-wrap">
+                  <div className={`bubble ${m.role === 'user' ? 'user' : 'bot'}${isImage ? ' bubble-image' : ''}${m.type === 'voice' ? ' bubble-voice' : ''}`}>
+                    {isImage ? (
+                      <>
+                        {meta.file ? (
+                          <img className="bubble-img" src={imageUrl(meta.file)} onClick={() => setLightbox(imageUrl(meta.file))} alt={meta.caption || '图片'} />
+                        ) : (
+                          <div className="bubble-img-loading">图片上传中…</div>
+                        )}
+                        {meta.caption && <div className="bubble-img-caption">{meta.caption}</div>}
+                      </>
+                    ) : m.type === 'voice' ? (
+                      <VoiceBubble meta={meta} text={m.content} />
+                    ) : (
+                      m.content || (m._ph ? <span className="typing"><span /><span /><span /></span> : '')
+                    )}
+                  </div>
+                  {!m._ph && (
+                    <div className="msg-actions" style={{ justifyContent: m.role === 'user' ? 'flex-start' : 'flex-end' }}>
+                      {!isImage && m.type !== 'voice' && m.content && (
+                        <button className="btn btn-icon btn-ghost btn-sm" title="复制" onClick={() => copyMessage(m.content)}><Icon name="copy" size={14} /></button>
+                      )}
+                      {m.role === 'assistant' && (
+                        <button className="btn btn-icon btn-ghost btn-sm" title="重新生成" disabled={streaming} onClick={() => send(true)}><Icon name="refresh" size={14} /></button>
+                      )}
+                      <button className="btn btn-icon btn-ghost btn-sm" title="删除" onClick={() => deleteMessage(m.id)}><Icon name="trash" size={14} /></button>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-          </div>
-        ))}
+              </div>
+            </React.Fragment>
+          );
+        })}
         <div ref={bottomRef} />
       </div>
 
       <div className="composer">
-        <textarea ref={textRef} rows={1} value={input} placeholder='说点什么…（输入 @记住：xxx 可让角色记住）' onChange={(e) => setInput(e.target.value)} onKeyDown={onKey} />
+        <button className="composer-btn" onClick={() => fileInputRef.current?.click()} disabled={streaming} aria-label="发送图片"><Icon name="image" size={22} /></button>
+        <textarea ref={textRef} rows={1} value={input} placeholder={recorder.recording ? '录音中，再次点击麦克风结束发送…' : '说点什么…（输入 @记住：xxx 可让角色记住）'} onChange={(e) => setInput(e.target.value)} onKeyDown={onKey} />
+        <button className={`composer-btn${recorder.recording ? ' recording' : ''}`} onClick={toggleVoice} disabled={streaming} aria-label="语音"><Icon name="mic" size={22} /></button>
         <button className="send-btn" onClick={() => send()} disabled={streaming || !input.trim()} aria-label="发送"><Icon name="send" size={20} /></button>
+        <input ref={fileInputRef} type="file" accept="image/*" hidden onChange={onPickImage} />
       </div>
+
+      {lightbox && <ImageLightbox src={lightbox} onClose={() => setLightbox(null)} />}
 
       {switchOpen && (
         <Modal title="切换角色" onClose={() => setSwitchOpen(false)}>
@@ -256,6 +393,12 @@ export default function Chat() {
             <button className="btn btn-ghost" style={{ justifyContent: 'flex-start', gap: 10 }} onClick={() => { navigate(`/character/${characterId}/memory`); setMenuOpen(false); }}>
               <Icon name="memory" size={18} /> 记忆
             </button>
+            <button className="btn btn-ghost" style={{ justifyContent: 'flex-start', gap: 10 }} onClick={() => { setGenOpen(true); setMenuOpen(false); }}>
+              <Icon name="image" size={18} /> 生成图片
+            </button>
+            <button className="btn btn-ghost" style={{ justifyContent: 'flex-start', gap: 10 }} onClick={() => { setGalleryOpen(true); setMenuOpen(false); }}>
+              <Icon name="image" size={18} /> 生成记录
+            </button>
             <button className="btn btn-ghost" style={{ justifyContent: 'flex-start', gap: 10 }} onClick={() => { navigate(`/character/${characterId}/lore`); setMenuOpen(false); }}>
               <Icon name="book" size={18} /> 世界书
             </button>
@@ -270,6 +413,26 @@ export default function Chat() {
           </div>
         </Modal>
       )}
+
+      {genOpen && (
+        <Modal title="生成图片" onClose={() => setGenOpen(false)}>
+          <div className="field">
+            <label>图片描述（可留空，将根据人设与对话自动生成）</label>
+            <textarea className="textarea" value={genPrompt} onChange={(e) => setGenPrompt(e.target.value)} placeholder="例如：她在月光下的海边回头微笑…" />
+          </div>
+          {character.nsfw && !character.minor && (
+            <div className="field" style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <input id="genNsfw" type="checkbox" checked={genNsfw} onChange={(e) => setGenNsfw(e.target.checked)} />
+              <label htmlFor="genNsfw" style={{ marginBottom: 0 }}>NSFW 内容</label>
+            </div>
+          )}
+          <button className="btn btn-primary" onClick={doGenerate} disabled={genLoading}>{genLoading ? '生成中…' : '生成'}</button>
+        </Modal>
+      )}
+
+      {galleryOpen && <ImageGallery characterId={characterId} onClose={() => setGalleryOpen(false)} />}
+
+      {inCall && <CallScreen character={character} onClose={() => setInCall(false)} />}
     </div>
   );
 }

@@ -24,7 +24,7 @@ function fileToPng(file) {
   });
 }
 
-const EMPTY = { name: '', description: '', personality: '', scenario: '', first_mes: '', mes_example: '', creator: '', tags: '', talkativeness: 0.5, nsfw: false };
+const EMPTY = { name: '', description: '', personality: '', scenario: '', first_mes: '', mes_example: '', creator: '', tags: '', talkativeness: 0.5, nsfw: false, minor: false, voice: null };
 
 export default function Editor() {
   const { id } = useParams();
@@ -36,6 +36,7 @@ export default function Editor() {
   const [avatarChanged, setAvatarChanged] = useState(false);
   const [existingAvatar, setExistingAvatar] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [voices, setVoices] = useState({ preset: [], custom: [] });
   const fileRef = useRef();
 
   useEffect(() => {
@@ -46,7 +47,18 @@ export default function Editor() {
     }).catch((e) => toast(e.message, 'err'));
   }, [id]);
 
+  useEffect(() => { api.listVoices().then(setVoices).catch(() => {}); }, []);
+
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  const setVoice = (k, v) => setForm((f) => ({ ...f, voice: { voice: '', speed: 1, replyVoice: false, ...(f.voice || {}), [k]: v } }));
+  const previewVoice = async () => {
+    const v = form.voice && form.voice.voice;
+    if (!v) return;
+    try {
+      const r = await api.previewVoice(v, `你好，我是${form.name || '我'}。`);
+      const a = new Audio(r.url); a.play();
+    } catch (e) { toast(e.message, 'err'); }
+  };
 
   const onPick = async (e) => {
     const file = e.target.files?.[0];
@@ -60,7 +72,9 @@ export default function Editor() {
     setSaving(true);
     const fd = new FormData();
     Object.entries(form).forEach(([k, v]) => {
-      if (k === 'tags') fd.append('tags', v); else fd.append(k, v);
+      if (k === 'tags') fd.append('tags', v);
+      else if (k === 'voice') fd.append('voice', v ? JSON.stringify(v) : '');
+      else fd.append(k, v);
     });
     if (avatarChanged && avatarFile) fd.append('avatar', avatarFile);
     try {
@@ -106,6 +120,34 @@ export default function Editor() {
         <input id="nsfw" type="checkbox" checked={!!form.nsfw} onChange={(e) => set('nsfw', e.target.checked)} />
         <label htmlFor="nsfw" style={{ marginBottom: 0 }}>允许 NSFW（成人/暴力等敏感内容）</label>
       </div>
+      <div className="field" style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <input id="minor" type="checkbox" checked={!!form.minor} onChange={(e) => set('minor', e.target.checked)} />
+        <label htmlFor="minor" style={{ marginBottom: 0 }}>未成年角色（禁止生图与 NSFW）</label>
+      </div>
+
+      <div className="field">
+        <label>语音音色</label>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <select className="select" value={(form.voice && form.voice.voice) || ''} onChange={(e) => setVoice('voice', e.target.value)}>
+            <option value="">不使用语音</option>
+            {(voices.preset || []).map((v) => <option key={v} value={v}>{v}</option>)}
+            {(voices.custom || []).map((v) => <option key={v.id} value={v.uri}>{v.name}</option>)}
+          </select>
+          {(form.voice && form.voice.voice) && <button className="btn btn-sm" type="button" onClick={previewVoice}><Icon name="play" size={14} /> 试听</button>}
+        </div>
+      </div>
+      {(form.voice && form.voice.voice) && (
+        <>
+          <div className="field">
+            <label>语速：{((form.voice && form.voice.speed) || 1).toFixed(1)}</label>
+            <input type="range" min="0.5" max="1.5" step="0.1" value={(form.voice && form.voice.speed) || 1} onChange={(e) => setVoice('speed', parseFloat(e.target.value))} />
+          </div>
+          <div className="field" style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <input id="replyVoice" type="checkbox" checked={!!(form.voice && form.voice.replyVoice)} onChange={(e) => setVoice('replyVoice', e.target.checked)} />
+            <label htmlFor="replyVoice" style={{ marginBottom: 0 }}>语音回复（角色用语音回你）</label>
+          </div>
+        </>
+      )}
 
       <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
         <button className="btn btn-primary" onClick={save} disabled={saving}>{saving ? '保存中…' : '保存'}</button>

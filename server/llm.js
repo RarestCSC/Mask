@@ -15,10 +15,29 @@ const DEFAULT_MODEL_CONFIG = {
   embBaseUrl: 'https://api.siliconflow.cn/v1',
   embApiKey: '',
   embModel: 'BAAI/bge-large-zh-v1.5',
+  // v2：语音/图片能力（硅基流动 OpenAI 兼容）
+  sfApiKey: '',                              // 硅基流动 key（缺省回退 embApiKey）
+  ttsModel: 'FunAudioLLM/CosyVoice2-0.5B',
+  ttsVoice: 'alex',
+  asrModel: 'FunAudioLLM/SenseVoiceSmall',
+  visionModel: 'Qwen/Qwen3-VL-8B-Instruct',  // 识图（视觉模型）
+  imgModel: 'Qwen/Qwen-Image',               // 生图
+  nsfwImgApiKey: '',                         // stablediffusionapi.com key（NSFW 生图）
+  nsfwImgModel: 'nsfw',
+  allowNsfwGen: false,                       // 全局 NSFW 生图开关
 };
 
 export function getModelConfig() {
   return getSetting('model_config', DEFAULT_MODEL_CONFIG);
+}
+
+// 硅基流动基础地址（语音/视觉/生图共用）
+export const SF_BASE = 'https://api.siliconflow.cn/v1';
+
+// 硅基流动 key：优先 sfApiKey，缺省回退 embedding 的 key
+export function getSiliconflowKey() {
+  const cfg = getModelConfig();
+  return cfg.sfApiKey || cfg.embApiKey || '';
 }
 
 // 启动时确保预置配置已落库：仅补全缺失/为空的字段，不覆盖用户已填的有效值。
