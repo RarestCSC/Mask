@@ -227,29 +227,18 @@ body {
 }
 .tab-item.active { color: var(--accent); }
 
-/* 手机页面底部给 tabbar 留出空间 */
+/* 手机页面底部给 tabbar 留出空间
+   tabbar 实际高约 59px（tab-item 45px + 上下 padding 12px），
+   这里取 76px 留足余量，避免任何页面滚到底被菜单栏遮挡 */
 @media (max-width: 767px) {
   .mobile-chats,
   .page {
-    padding-bottom: calc(58px + env(safe-area-inset-bottom));
+    padding-bottom: calc(76px + env(safe-area-inset-bottom));
   }
 }
 
-/* 编辑页操作栏：手机端常驻 tabbar 上方，避免滚到底部被菜单栏遮挡 */
+/* 编辑页操作栏（普通流布局，不悬浮以免遮挡页面内容） */
 .editor-actions { display: flex; gap: 10px; margin-top: 8px; }
-@media (max-width: 767px) {
-  .editor-actions {
-    position: sticky;
-    bottom: calc(58px + env(safe-area-inset-bottom));
-    z-index: 40;
-    margin: 12px -16px 0;
-    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
-    background: var(--glass);
-    border-top: 1px solid var(--glass-border);
-    backdrop-filter: blur(20px) saturate(180%);
-    -webkit-backdrop-filter: blur(20px) saturate(180%);
-  }
-}
 
 /* 微信绿色主题底部（可选） */
 [data-theme='light'] .tab-item.active { color: #07c160; }
