@@ -149,7 +149,7 @@ export default function Editor() {
         </>
       )}
 
-      <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
+      <div className="editor-actions">
         <button className="btn btn-primary" onClick={save} disabled={saving}>{saving ? '保存中…' : '保存'}</button>
         <button className="btn" onClick={goBack}>取消</button>
       </div>

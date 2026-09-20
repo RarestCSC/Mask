@@ -235,6 +235,22 @@ body {
   }
 }
 
+/* 编辑页操作栏：手机端常驻 tabbar 上方，避免滚到底部被菜单栏遮挡 */
+.editor-actions { display: flex; gap: 10px; margin-top: 8px; }
+@media (max-width: 767px) {
+  .editor-actions {
+    position: sticky;
+    bottom: calc(58px + env(safe-area-inset-bottom));
+    z-index: 40;
+    margin: 12px -16px 0;
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    background: var(--glass);
+    border-top: 1px solid var(--glass-border);
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+  }
+}
+
 /* 微信绿色主题底部（可选） */
 [data-theme='light'] .tab-item.active { color: #07c160; }
 [data-theme='dark'] .tab-item.active { color: #07c160; }
