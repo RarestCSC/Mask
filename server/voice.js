@@ -60,10 +60,15 @@ export async function synthesize(text, voiceId, speed = 1) {
 }
 
 // 自定义音色：上传参考音频 → 返回 uri（需 model/customName/text，参考音频 ≤30s）
+// 注意：硅基流动的 customName 仅允许字母/数字/_/-（≤64 字符），中文会被拒，
+// 因此中文名只作为本地显示名，这里自动生成合法的 ASCII 标识。
 export async function uploadCustomVoice(buffer, mime, name = '自定义音色', text = '') {
+  const safeName = /^[A-Za-z0-9_-]{1,64}$/.test(name || '')
+    ? name
+    : `voice_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   const fd = new FormData();
   fd.append('model', 'FunAudioLLM/CosyVoice2-0.5B');
-  fd.append('customName', name || '自定义音色');
+  fd.append('customName', safeName);
   fd.append('text', text || '你好呀，我们聊聊天吧');
   fd.append('file', new Blob([buffer], { type: mime || 'audio/wav' }), `ref.${extOf(mime)}`);
   const res = await fetch(`${SF_BASE}/uploads/audio/voice`, {
