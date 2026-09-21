@@ -140,6 +140,7 @@ export default function Settings() {
         <div className="section-title" style={{ fontSize: 19, marginTop: 30, marginBottom: 12 }}>关于 Mask</div>
         <div className="field-hint" style={{ lineHeight: 1.6 }}>
           本地优先的 AI 角色扮演聊天系统。角色卡、聊天记录、长期记忆全部存储在本机 SQLite 数据库中。
+          <div style={{ marginTop: 6, opacity: 0.8 }}>构建版本：{typeof __BUILD_VER__ !== 'undefined' ? __BUILD_VER__ : 'dev'}</div>
         </div>
       </div>
     </div>
