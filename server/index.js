@@ -83,9 +83,14 @@ app.use('/api/voice', voice);
 // 生产：托管前端构建产物（构建输出位于项目根 dist，而非 server/dist）
 const dist = path.join(ROOT, '..', 'dist');
 if (fs.existsSync(dist)) {
-  app.use(express.static(dist));
+  // 静态资源文件名带 hash，可长缓存；index.html 必须禁缓存，
+  // 否则手机浏览器（尤其 iOS Safari）会拿旧 html 引用旧 hash，导致更新不生效
+  app.use(express.static(dist, { index: false, setHeaders: (res, fp) => {
+    if (fp.includes(`${path.sep}assets${path.sep}`)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  } }));
   app.get('*', (req, res) => {
     if (req.path.startsWith('/api')) return res.status(404).json({ error: 'not found' });
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.sendFile(path.join(dist, 'index.html'));
   });
 }
