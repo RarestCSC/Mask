@@ -85,10 +85,11 @@ export const api = {
   },
   tts: (text, characterId) => req('POST', '/api/voice/tts', { text, character_id: characterId }),
   listVoices: () => req('GET', '/api/voice/voices'),
-  uploadVoice: (blob, name) => {
+  uploadVoice: (blob, name, text) => {
     const fd = new FormData();
     fd.append('audio', blob);
     if (name) fd.append('name', name);
+    if (text) fd.append('text', text);
     return req('POST', '/api/voice/voices/upload', fd, true);
   },
   previewVoice: (voice, text) => req('POST', '/api/voice/voices/preview', { voice, text }),

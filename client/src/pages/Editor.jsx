@@ -5,6 +5,7 @@ import { useToast } from '../components/Toast.jsx';
 import useGoBack from '../hooks/useGoBack.js';
 import Avatar from '../components/Avatar.jsx';
 import Icon from '../components/Icons.jsx';
+import Modal from '../components/Modal.jsx';
 
 function fileToPng(file) {
   return new Promise((resolve, reject) => {
@@ -38,6 +39,13 @@ export default function Editor() {
   const [saving, setSaving] = useState(false);
   const [voices, setVoices] = useState({ preset: [], custom: [] });
   const fileRef = useRef();
+  // 自定义音色上传
+  const [voiceModal, setVoiceModal] = useState(false);
+  const [vName, setVName] = useState('');
+  const [vText, setVText] = useState('');
+  const [vFile, setVFile] = useState(null);
+  const [vBusy, setVBusy] = useState(false);
+  const vFileRef = useRef();
 
   useEffect(() => {
     if (!id) return;
@@ -58,6 +66,42 @@ export default function Editor() {
       const r = await api.previewVoice(v, `你好，我是${form.name || '我'}。`);
       const a = new Audio(r.url); a.play();
     } catch (e) { toast(e.message, 'err'); }
+  };
+
+  // 选参考音频：先本地校验时长（克隆要求 ≤30 秒）
+  const onPickVoiceFile = async (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const dur = await new Promise((res, rej) => {
+        const a = new Audio(URL.createObjectURL(f));
+        a.onloadedmetadata = () => res(a.duration);
+        a.onerror = rej;
+      });
+      if (dur > 30.5) {
+        toast(`该音频 ${dur.toFixed(0)} 秒，超过 30 秒上限，请裁剪后重试`, 'err');
+        return;
+      }
+    } catch { /* 读不到时长就交给后端判断 */ }
+    setVFile(f);
+  };
+
+  const doUploadVoice = async () => {
+    if (!vFile) return toast('请先选择参考音频', 'err');
+    if (!vName.trim()) return toast('请填写音色名称', 'err');
+    if (!vText.trim()) return toast('请填写参考音频里的原话（用于对齐音色，很重要）', 'err');
+    setVBusy(true);
+    try {
+      const r = await api.uploadVoice(vFile, vName.trim(), vText.trim());
+      const list = await api.listVoices();
+      setVoices(list);
+      setVoice('voice', r.uri); // 自动选中新音色
+      setVoiceModal(false);
+      setVFile(null); setVName(''); setVText('');
+      toast('音色已创建并选中');
+    } catch (e) { toast(e.message, 'err'); }
+    setVBusy(false);
   };
 
   const onPick = async (e) => {
@@ -135,6 +179,10 @@ export default function Editor() {
           </select>
           {(form.voice && form.voice.voice) && <button className="btn btn-sm" type="button" onClick={previewVoice}><Icon name="play" size={14} /> 试听</button>}
         </div>
+        <button className="btn btn-sm" type="button" style={{ marginTop: 8, alignSelf: 'flex-start' }} onClick={() => setVoiceModal(true)}>
+          <Icon name="plus" size={14} /> 上传自定义音色（克隆）
+        </button>
+        <div className="field-hint">用一段 10~30 秒的清晰说话录音，克隆出专属音色</div>
       </div>
       {(form.voice && form.voice.voice) && (
         <>
@@ -153,6 +201,42 @@ export default function Editor() {
         <button className="btn btn-primary" onClick={save} disabled={saving}>{saving ? '保存中…' : '保存'}</button>
         <button className="btn" onClick={goBack}>取消</button>
       </div>
+
+      {voiceModal && (
+        <Modal
+          title="上传自定义音色"
+          onClose={() => !vBusy && setVoiceModal(false)}
+          footer={<>
+            <button className="btn" onClick={() => setVoiceModal(false)} disabled={vBusy}>取消</button>
+            <button className="btn btn-primary" onClick={doUploadVoice} disabled={vBusy || !vFile}>
+              {vBusy ? '创建中…' : '创建音色'}
+            </button>
+          </>}
+        >
+          <div className="field">
+            <label>参考音频</label>
+            <button className="btn btn-sm" type="button" onClick={() => vFileRef.current?.click()} disabled={vBusy}>
+              <Icon name="plus" size={14} /> {vFile ? vFile.name : '选择音频文件'}
+            </button>
+            <input ref={vFileRef} type="file" accept="audio/*" hidden onChange={onPickVoiceFile} />
+            <div className="field-hint">≤30 秒、纯人声无伴奏；格式限 wav / mp3 / opus（m4a 需先转换）</div>
+          </div>
+
+          <div className="field">
+            <label>音色名称</label>
+            <input className="input" value={vName} onChange={(e) => setVName(e.target.value)} placeholder="如：我的声音" disabled={vBusy} />
+          </div>
+
+          <div className="field">
+            <label>参考音频里的原话</label>
+            <textarea className="input" rows={3} value={vText} onChange={(e) => setVText(e.target.value)}
+              placeholder="把这段音频里说的内容逐字打出来" disabled={vBusy} />
+            <div className="field-hint" style={{ color: '#e5484d' }}>
+              必须与音频内容逐字一致，否则克隆出的音色会不稳定（合成时好时坏）
+            </div>
+          </div>
+        </Modal>
+      )}
       </div>
     </div>
   );
