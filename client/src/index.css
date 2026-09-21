@@ -227,22 +227,12 @@ body {
 }
 .tab-item.active { color: var(--accent); }
 
-/* 手机页面底部给 tabbar 留出空间
-   tabbar 实际高约 59px（tab-item 45px + 上下 padding 12px），
-   这里取 76px 留足余量，避免任何页面滚到底被菜单栏遮挡 */
-@media (max-width: 767px) {
-  .mobile-chats,
-  .page {
-    padding-bottom: calc(76px + env(safe-area-inset-bottom));
-  }
-}
-
-/* 编辑页操作栏（普通流布局，不悬浮以免遮挡页面内容） */
-.editor-actions { display: flex; gap: 10px; margin-top: 8px; }
-
 /* 微信绿色主题底部（可选） */
 [data-theme='light'] .tab-item.active { color: #07c160; }
 [data-theme='dark'] .tab-item.active { color: #07c160; }
+
+/* 注意：手机端底部留白规则必须写在 .page 基础规则之后（见「页面」区块），
+   否则同优先级下会被后面的 padding:16px 简写覆盖 */
 
 /* ===== 头像 ===== */
 .avatar {
@@ -294,6 +284,18 @@ button:hover .avatar-mask { opacity: 1 !important; }
 /* ===== 页面 ===== */
 .page { flex: 1; overflow-y: auto; padding: 16px; max-width: 800px; width: 100%; margin: 0 auto; }
 .page-narrow { max-width: 640px; }
+
+/* 手机端底部给 tabbar 留空间（必须紧跟 .page 基础规则之后，否则被 padding:16px 覆盖）
+   tabbar 实测高约 61.5px，这里留 76px 保险 */
+@media (max-width: 767px) {
+  .mobile-chats,
+  .page {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+}
+
+/* 编辑页操作栏（普通流布局，不悬浮以免遮挡页面内容） */
+.editor-actions { display: flex; gap: 10px; margin-top: 8px; }
 .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; gap: 12px; }
 .section-title { font-size: 22px; font-weight: 700; }
 .section-sub { color: var(--ink-faint); font-size: 13px; margin-top: 2px; }
