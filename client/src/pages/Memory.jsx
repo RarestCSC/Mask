@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { useToast } from '../components/Toast.jsx';
 import Avatar from '../components/Avatar.jsx';
 import Icon from '../components/Icons.jsx';
+import ConfirmDialog from '../components/ConfirmDialog.jsx';
 
 const TYPES = ['fact', 'preference', 'event', 'relationship', 'other'];
 
@@ -14,6 +15,7 @@ export default function Memory() {
   const [character, setCharacter] = useState(null);
   const [items, setItems] = useState([]);
   const [form, setForm] = useState({ type: 'fact', content: '', keywords: '' });
+  const [confirmState, setConfirmState] = useState(null);
 
   const load = () => api.listMemories(id).then(setItems).catch((e) => toast(e.message, 'err'));
   useEffect(() => {
@@ -30,9 +32,15 @@ export default function Memory() {
     } catch (e) { toast(e.message, 'err'); }
   };
 
-  const pin = (m) => api.pinMemory(m.id, !m.pinned).then(() => load()).catch((e) => toast(e.message, 'err'));
-  const del = (m) => { if (confirm('删除这条记忆？')) api.deleteMemory(id, m.id).then(load).catch((e) => toast(e.message, 'err')); };
-  const delAll = () => { if (confirm('清空该角色的全部记忆？')) api.deleteAllMemories(id).then(() => { setItems([]); toast('已清空记忆'); }).catch((e) => toast(e.message, 'err')); };
+  const pin = (m) => api.pinMemory(id, m.id, !m.pinned).then(() => load()).catch((e) => toast(e.message, 'err'));
+  const del = (m) => setConfirmState({
+    title: '删除记忆', message: '删除这条记忆？', confirmText: '删除', danger: true,
+    onConfirm: () => { setConfirmState(null); api.deleteMemory(id, m.id).then(load).catch((e) => toast(e.message, 'err')); },
+  });
+  const delAll = () => setConfirmState({
+    title: '清空记忆', message: '清空该角色的全部记忆？', confirmText: '清空全部', danger: true,
+    onConfirm: () => { setConfirmState(null); api.deleteAllMemories(id).then(() => { setItems([]); toast('已清空记忆'); }).catch((e) => toast(e.message, 'err')); },
+  });
 
   return (
     <div className="chat-shell">
@@ -82,6 +90,7 @@ export default function Memory() {
         </>
       )}
       </div>
+      {confirmState && <ConfirmDialog {...confirmState} onCancel={() => setConfirmState(null)} />}
     </div>
   );
 }

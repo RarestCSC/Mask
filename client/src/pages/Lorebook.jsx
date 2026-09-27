@@ -5,6 +5,7 @@ import { useToast } from '../components/Toast.jsx';
 import Avatar from '../components/Avatar.jsx';
 import Icon from '../components/Icons.jsx';
 import Modal from '../components/Modal.jsx';
+import ConfirmDialog from '../components/ConfirmDialog.jsx';
 
 export default function Lorebook() {
   const { id } = useParams();
@@ -14,6 +15,7 @@ export default function Lorebook() {
   const [items, setItems] = useState([]);
   const [editing, setEditing] = useState(null); // null=none, {} = new, obj = edit
   const [form, setForm] = useState({ keys: '', content: '', enabled: 1, case_sensitive: 0, order_idx: 0, depth: 3 });
+  const [confirmState, setConfirmState] = useState(null);
 
   const load = () => api.listLore(id).then(setItems).catch((e) => toast(e.message, 'err'));
   useEffect(() => { api.getCharacter(id).then(setCharacter).catch(() => {}); load(); }, [id]);
@@ -30,7 +32,10 @@ export default function Lorebook() {
     } catch (e) { toast(e.message, 'err'); }
   };
 
-  const del = (e) => { if (confirm('删除这条世界书条目？')) api.deleteLore(id, e.id).then(load).catch((er) => toast(er.message, 'err')); };
+  const del = (e) => setConfirmState({
+    title: '删除条目', message: '删除这条世界书条目？', confirmText: '删除', danger: true,
+    onConfirm: () => { setConfirmState(null); api.deleteLore(id, e.id).then(load).catch((er) => toast(er.message, 'err')); },
+  });
   const toggle = (e) => api.updateLore(id, e.id, { enabled: e.enabled ? 0 : 1 }).then(load).catch((er) => toast(er.message, 'err'));
 
   return (
@@ -80,6 +85,7 @@ export default function Lorebook() {
           </div>
         </Modal>
       )}
+      {confirmState && <ConfirmDialog {...confirmState} onCancel={() => setConfirmState(null)} />}
       </div>
     </div>
   );

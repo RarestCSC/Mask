@@ -1,41 +1,59 @@
-# 依赖
+# Dependencies
 node_modules/
 client/node_modules/
 
-# 构建产物
+# Build output and packaged applications
 dist/
 client/dist/
 release/
+*.app/
+*.dmg
+*.zip
 
-# 运行时数据（SQLite 数据库及 WAL 文件）
-server/data/*.db
-server/data/*.db-wal
-server/data/*.db-shm
+# Local runtime data (the application creates this directory on startup)
+# This also covers the macOS user-data symlink used during local development.
+server/data
+server/data/
 
-# 运行时上传的用户头像（非默认角色头像）
-server/data/avatars/user-avatar.png
-
-# 运行时生成的语音/图片（聊天消息附件、生图）
-server/data/audio/
-server/data/images/
-
-# 运行时生成的自签 TLS 证书（含私钥，绝不入库）
-server/data/certs/
-
-# 环境与密钥
+# Environment files and local secrets
 .env
 .env.*
+!.env.example
+*.local
+*.secret
+*.secrets
 
-# 系统文件
+# Local databases, credentials, certificates and private keys
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.bak
+*.pem
+*.key
+*.p8
+*.p12
+*.crt
+*.cer
+*.jks
+*credentials*.json
+*secrets*.json
+*access-token*
+
+# Logs, caches and generated metadata
+*.log
+*.pid
+*.seed
+.cache/
+.vite/
+client/.vite/
+client/vite.config.js.timestamp-*.mjs
+
+# OS and editor files
 .DS_Store
 Thumbs.db
-
-# 编辑器
 .vscode/
 .idea/
 
-# WorkBuddy
+# WorkBuddy local memory
 .workbuddy/
-
-# 日志
-*.log

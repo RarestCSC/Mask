@@ -4,7 +4,7 @@ import multer from 'multer';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import db from '../db.js';
+import { getCharacter, saveCharacter } from '../db/repositories/characters.js';
 import { AVATARS_DIR } from '../config.js';
 import { importCardFromPng, importCardObject, exportCardObject } from '../card.js';
 import { writePngMetadata, makeBlankPng } from '../png.js';
@@ -29,15 +29,19 @@ function saveAvatar(buffer) {
 
 function createCharacter(card) {
   const id = crypto.randomUUID();
-  const now = Date.now();
   const avatar = card._avatarBuffer ? saveAvatar(card._avatarBuffer) : (card.avatar || null);
   // 根据标签/描述自动判断 NSFW（含 nsfw / 18+ / r18 / 成人 / 色情 / 淫 等关键词）
   const nsfwHay = `${(card.tags || []).join(',')} ${card.description || ''} ${card.personality || ''}`;
   const nsfw = /nsfw|18\+|r18|成人|色情|淫/i.test(nsfwHay) ? 1 : 0;
-  db.prepare(`INSERT INTO characters(id,name,display_name,avatar,description,personality,scenario,first_mes,mes_example,creator,tags,spec,talkativeness,nsfw,created_at,updated_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(id, card.name, card.display_name || card.name, avatar, card.description || '', card.personality || '', card.scenario || '',
-      card.first_mes || '', card.mes_example || '', card.creator || '', JSON.stringify(card.tags || []), card.spec || 'v2', card.talkativeness ?? 0.5, nsfw, now, now);
+  saveCharacter({
+    name: card.name, display_name: card.display_name || card.name, avatar,
+    description: card.description || '', personality: card.personality || '', scenario: card.scenario || '',
+    first_mes: card.first_mes || '', mes_example: card.mes_example || '', creator: card.creator || '',
+    tags: JSON.stringify(card.tags || []), spec: card.spec || 'v2', talkativeness: card.talkativeness ?? 0.5,
+    nsfw, minor: 0, voice: null, background: null, chat_mode: card.chat_mode || 'bubble', rich_ui: card.rich_ui ? 1 : 0, reply_language: card.reply_language || 'auto',
+    system_prompt: card.system_prompt || '', post_history_instructions: card.post_history_instructions || '',
+    alternate_greetings: JSON.stringify(card.alternate_greetings || []),
+  }, id);
   return id;
 }
 
@@ -72,7 +76,7 @@ function safeName(n) { return (n || 'character').replace(/[^\w一-龥-]+/g, '_')
 
 // 导出 JSON
 router.get('/:id/export/json', (req, res) => {
-  const r = db.prepare('SELECT * FROM characters WHERE id=?').get(req.params.id);
+  const r = getCharacter(req.params.id);
   if (!r) return res.status(404).json({ error: '角色不存在' });
   const card = exportCardObject({ ...r, tags: JSON.parse(r.tags || '[]') });
   res.setHeader('Content-Disposition', disposition(r.name, '.json'));
@@ -82,7 +86,7 @@ router.get('/:id/export/json', (req, res) => {
 
 // 导出 PNG（头像内嵌元数据）
 router.get('/:id/export/png', (req, res) => {
-  const r = db.prepare('SELECT * FROM characters WHERE id=?').get(req.params.id);
+  const r = getCharacter(req.params.id);
   if (!r) return res.status(404).json({ error: '角色不存在' });
   const card = exportCardObject({ ...r, tags: JSON.parse(r.tags || '[]') });
   let base = DEFAULT_PNG;

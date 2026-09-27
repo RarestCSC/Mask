@@ -4,11 +4,12 @@ import multer from 'multer';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import db from '../db.js';
-import { AVATARS_DIR } from '../config.js';
+import { AVATARS_DIR, BACKGROUNDS_DIR, EXPRESSIONS_DIR } from '../config.js';
+import { getCharacter, listCharacters, saveCharacter, deleteCharacter } from '../db/repositories/characters.js';
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } });
+const uploadImages = upload.fields([{ name: 'avatar', maxCount: 1 }, { name: 'background', maxCount: 1 }]);
 
 function saveAvatar(buffer) {
   const name = crypto.randomUUID() + '.png';
@@ -16,40 +17,42 @@ function saveAvatar(buffer) {
   return name;
 }
 
+function saveBackground(file) {
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.mimetype)) throw new Error('背景仅支持 PNG、JPEG 或 WebP');
+  const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[file.mimetype];
+  const name = `${crypto.randomUUID()}.${ext}`;
+  fs.writeFileSync(path.join(BACKGROUNDS_DIR, name), file.buffer);
+  return name;
+}
+
 function rowToChar(r) {
   if (!r) return null;
   let voice = null;
   if (r.voice) { try { voice = JSON.parse(r.voice); } catch { voice = null; } }
-  return { ...r, tags: JSON.parse(r.tags || '[]'), nsfw: !!r.nsfw, minor: !!r.minor, voice };
+  let expressions = {};
+  try { expressions = JSON.parse(r.expression_images || '{}'); } catch {}
+  return { ...r, tags: JSON.parse(r.tags || '[]'), nsfw: !!r.nsfw, minor: !!r.minor, rich_ui: !!r.rich_ui,
+    alternate_greetings: JSON.parse(r.alternate_greetings || '[]'),
+    expression_images: expressions, voice };
 }
 
 // 列表 + 搜索（附带该角色最新消息用于消息列表预览）
 router.get('/', (req, res) => {
   const { q = '', tag = '' } = req.query;
-  let sql = `SELECT c.*,
-      (SELECT content FROM messages WHERE character_id = c.id ORDER BY created_at DESC LIMIT 1) AS last_message,
-      (SELECT created_at FROM messages WHERE character_id = c.id ORDER BY created_at DESC LIMIT 1) AS last_message_at
-    FROM characters c
-    WHERE 1=1`;
-  const params = [];
-  if (q) { sql += ' AND (c.name LIKE ? OR c.description LIKE ? OR c.personality LIKE ?)'; const like = `%${q}%`; params.push(like, like, like); }
-  if (tag) { sql += ' AND c.tags LIKE ?'; params.push(`%"${tag}"%`); }
-  sql += ' ORDER BY COALESCE(last_message_at, c.updated_at) DESC';
-  res.json(db.prepare(sql).all(...params).map(rowToChar));
+  res.json(listCharacters({ q, tag }).map(rowToChar));
 });
 
 router.get('/:id', (req, res) => {
-  const r = db.prepare('SELECT * FROM characters WHERE id=?').get(req.params.id);
+  const r = getCharacter(req.params.id);
   if (!r) return res.status(404).json({ error: '角色不存在' });
   res.json(rowToChar(r));
 });
 
-function upsert(body, id, avatarFile) {
-  const now = Date.now();
+function upsert(body, id, files = {}) {
   const tags = Array.isArray(body.tags) ? JSON.stringify(body.tags) : (typeof body.tags === 'string' ? JSON.stringify(body.tags.split(',').map((s) => s.trim()).filter(Boolean)) : '[]');
-  const avatar = avatarFile ? saveAvatar(avatarFile.buffer) : (body.avatar || null);
+  const avatar = files.avatar?.[0] ? saveAvatar(files.avatar[0].buffer) : (body.avatar || null);
+  const background = files.background?.[0] ? saveBackground(files.background[0]) : (body.background || null);
   const base = {
-    id: id || crypto.randomUUID(),
     name: body.name || '未命名角色',
     display_name: body.display_name || body.name || '',
     avatar: avatar ?? null,
@@ -65,39 +68,65 @@ function upsert(body, id, avatarFile) {
     nsfw: body.nsfw === '1' || body.nsfw === 'true' || body.nsfw === true || body.nsfw === 1 ? 1 : 0,
     minor: body.minor === '1' || body.minor === 'true' || body.minor === true || body.minor === 1 ? 1 : 0,
     voice: body.voice ? (typeof body.voice === 'string' ? body.voice : JSON.stringify(body.voice)) : null,
-    updated_at: now,
+    background,
+    chat_mode: ['bubble', 'story', 'novel', 'immersive'].includes(body.chat_mode) ? body.chat_mode : 'bubble',
+    rich_ui: body.rich_ui === 'true' || body.rich_ui === true || body.rich_ui === '1' ? 1 : 0,
+    reply_language: ['auto', 'zh', 'en'].includes(body.reply_language) ? body.reply_language : 'auto',
+    system_prompt: body.system_prompt || '',
+    post_history_instructions: body.post_history_instructions || '',
+    alternate_greetings: typeof body.alternate_greetings === 'string' ? body.alternate_greetings : JSON.stringify(body.alternate_greetings || []),
+    expression_images: typeof body.expression_images === 'string' ? body.expression_images : JSON.stringify(body.expression_images || {}),
   };
-  if (id) {
-    db.prepare(`UPDATE characters SET name=@name,display_name=@display_name,avatar=@avatar,description=@description,personality=@personality,scenario=@scenario,first_mes=@first_mes,mes_example=@mes_example,creator=@creator,tags=@tags,spec=@spec,talkativeness=@talkativeness,nsfw=@nsfw,minor=@minor,voice=@voice,updated_at=@updated_at WHERE id=@id`)
-      .run(base);
-  } else {
-    db.prepare(`INSERT INTO characters(id,name,display_name,avatar,description,personality,scenario,first_mes,mes_example,creator,tags,spec,talkativeness,nsfw,minor,voice,created_at,updated_at) VALUES(@id,@name,@display_name,@avatar,@description,@personality,@scenario,@first_mes,@mes_example,@creator,@tags,@spec,@talkativeness,@nsfw,@minor,@voice,@created_at,@updated_at)`)
-      .run({ ...base, created_at: now });
-  }
-  return db.prepare('SELECT * FROM characters WHERE id=?').get(base.id);
+  return saveCharacter(base, id);
 }
 
-router.post('/', upload.single('avatar'), (req, res) => {
+router.post('/', uploadImages, (req, res) => {
   const body = req.body || {};
-  const r = upsert(body, null, req.file);
+  const r = upsert(body, null, req.files);
   res.status(201).json(rowToChar(r));
 });
 
-router.put('/:id', upload.single('avatar'), (req, res) => {
-  const r = db.prepare('SELECT id FROM characters WHERE id=?').get(req.params.id);
+router.put('/:id', uploadImages, (req, res) => {
+  const r = getCharacter(req.params.id);
   if (!r) return res.status(404).json({ error: '角色不存在' });
   const body = req.body || {};
-  if (!req.file) body.avatar = db.prepare('SELECT avatar FROM characters WHERE id=?').get(req.params.id).avatar;
-  const updated = upsert(body, req.params.id, req.file);
+  if (!req.files?.avatar) body.avatar = r.avatar;
+  if (!req.files?.background && body.background === undefined) body.background = r.background;
+  const updated = upsert(body, req.params.id, req.files);
+  if (req.files?.background && r.background) { try { fs.unlinkSync(path.join(BACKGROUNDS_DIR, r.background)); } catch {} }
+  if (!req.files?.background && body.background === '' && r.background) { try { fs.unlinkSync(path.join(BACKGROUNDS_DIR, r.background)); } catch {} }
+  if (req.files?.avatar && r.avatar) { try { fs.unlinkSync(path.join(AVATARS_DIR, r.avatar)); } catch {} }
   res.json(rowToChar(updated));
+});
+
+const expressionUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } });
+router.post('/:id/expressions', expressionUpload.single('image'), (req, res) => {
+  const character = getCharacter(req.params.id);
+  if (!character) return res.status(404).json({ error: '角色不存在' });
+  if (!req.file) return res.status(400).json({ error: '缺少表情图片' });
+  const expression = String(req.body.expression || '').trim().toLowerCase();
+  if (!/^[a-z0-9_-]{1,32}$/.test(expression)) return res.status(400).json({ error: '表情名称只能使用字母、数字、下划线或短横线' });
+  if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(req.file.mimetype)) return res.status(400).json({ error: '表情仅支持 PNG、JPEG、WebP 或 GIF' });
+  const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }[req.file.mimetype];
+  const file = `${crypto.randomUUID()}.${ext}`;
+  fs.writeFileSync(path.join(EXPRESSIONS_DIR, file), req.file.buffer);
+  const images = JSON.parse(character.expression_images || '{}');
+  if (images[expression]) { try { fs.unlinkSync(path.join(EXPRESSIONS_DIR, images[expression])); } catch {} }
+  images[expression] = file;
+  saveCharacter({ ...character, expression_images: JSON.stringify(images), tags: character.tags || '[]' }, req.params.id);
+  res.status(201).json({ expression, file });
 });
 
 // 删除角色（级联删除其对话/记忆/世界书）
 router.delete('/:id', (req, res) => {
-  const r = db.prepare('SELECT avatar FROM characters WHERE id=?').get(req.params.id);
+  const r = getCharacter(req.params.id);
   if (!r) return res.status(404).json({ error: '角色不存在' });
-  db.prepare('DELETE FROM characters WHERE id=?').run(req.params.id);
+  deleteCharacter(req.params.id);
   if (r.avatar) { try { fs.unlinkSync(path.join(AVATARS_DIR, r.avatar)); } catch {} }
+  if (r.background) { try { fs.unlinkSync(path.join(BACKGROUNDS_DIR, r.background)); } catch {} }
+  try {
+    for (const file of Object.values(JSON.parse(r.expression_images || '{}'))) fs.unlinkSync(path.join(EXPRESSIONS_DIR, file));
+  } catch {}
   res.json({ ok: true });
 });
 

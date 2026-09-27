@@ -13,6 +13,7 @@
     "install:all": "npm install && cd client && npm install",
     "build": "cd client && npm run build",
     "start": "node --experimental-sqlite server/index.js",
+    "test": "node --experimental-sqlite --test test/access-and-isolation.test.js test/card-features.test.js test/migrations.test.js",
     "desktop": "env -u ELECTRON_RUN_AS_NODE electron desktop/main.cjs",
     "pack:mac": "npm run build && electron-packager . Mask --platform=darwin --arch=x64 --out=release --overwrite --icon=desktop/assets/icon.icns --asar=false --prune=true --ignore=client/src --ignore=client/node_modules --ignore=release --ignore=server/data --ignore=.git --ignore=.workbuddy --ignore=.DS_Store --ignore=node_modules/.cache"
   },

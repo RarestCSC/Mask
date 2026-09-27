@@ -1,8 +1,16 @@
 // 长期记忆引擎：抽取 → 向量化 → RRF 融合检索 → 跨会话注入；锚定；摘要
-import crypto from 'node:crypto';
-import db from './db.js';
 import { getEmbedding, cosine } from './embeddings.js';
-import { complete, getModelConfig } from './llm.js';
+import { complete } from './llm.js';
+import {
+  insertMemory,
+  listMemories as listMemoryRows,
+  vectorMemories,
+  pinnedMemories,
+  searchMemories,
+  deleteMemory as deleteMemoryRow,
+  deleteAllMemories as deleteAllMemoryRows,
+  setPinned as setPinnedRow,
+} from './db/repositories/memories.js';
 
 const RRF_K = 60;
 
@@ -48,14 +56,7 @@ export async function extractMemories(characterId, transcript) {
 
 export async function storeMemory(characterId, { type, content, importance, keywords, source = 'manual', pinned = 0 }) {
   const emb = await getEmbedding(`${content} ${(keywords || []).join(' ')}`).catch(() => null);
-  const kw = JSON.stringify(keywords || []);
-  const info = db.prepare('INSERT INTO memories(character_id,type,content,importance,keywords,embedding,pinned,source,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
-    .run(characterId, type, content, importance ?? 0.5, kw, emb ? vecToBuf(emb) : null, pinned ? 1 : 0, source, Date.now());
-  const id = info.lastInsertRowid;
-  try {
-    db.prepare('INSERT INTO memories_fts(rowid, content, keywords) VALUES(?,?,?)').run(id, content, (keywords || []).join(' '));
-  } catch (e) { console.error('FTS 写入失败', e.message); }
-  return id;
+  return insertMemory(characterId, { type, content, importance: importance ?? 0.5, keywords, embedding: emb ? vecToBuf(emb) : null, pinned, source });
 }
 
 // 向量 + 关键词 RRF 融合检索
@@ -70,7 +71,7 @@ export async function retrieveMemories(characterId, query, { limit = 8 } = {}) {
   // 1) 向量检索
   const qEmb = query ? await getEmbedding(query).catch(() => null) : null;
   if (qEmb) {
-    const rows = db.prepare('SELECT id,content,embedding FROM memories WHERE character_id=? AND pinned=0').all(characterId);
+    const rows = vectorMemories(characterId);
     const scored = [];
     for (const r of rows) {
       const v = bufToVec(r.embedding);
@@ -85,13 +86,13 @@ export async function retrieveMemories(characterId, query, { limit = 8 } = {}) {
   if (query) {
     try {
       const q = `"${query.replace(/"/g, '')}"`;
-      const fts = db.prepare('SELECT rowid FROM memories_fts WHERE memories_fts MATCH ? ORDER BY rank LIMIT 20').all(q);
-      fts.forEach((r, i) => add(r.rowid, 1 / (RRF_K + i + 1)));
+      const fts = searchMemories(characterId, q);
+      fts.forEach((r, i) => add(r.id, 1 / (RRF_K + i + 1), r.content));
     } catch { /* FTS 查询异常忽略 */ }
   }
 
   // 3) 锚定记忆始终注入
-  const pinned = db.prepare('SELECT id,content FROM memories WHERE character_id=? AND pinned=1').all(characterId);
+  const pinned = pinnedMemories(characterId);
   for (const p of pinned) results.set(p.id, { score: 1e9, content: p.content });
 
   const ranked = [...results.values()].sort((a, b) => b.score - a.score).slice(0, limit);
@@ -106,26 +107,19 @@ export async function summarize(messages, prevSummary) {
     : '你是对话摘要器。请将对话压缩为一份简明摘要，保留关键事实、用户偏好、重要事件与人物关系。只输出摘要，不要多余文字。';
   try {
     return await complete({ messages: [{ role: 'system', content: sys }, { role: 'user', content: convo }], temperature: 0.3, maxTokens: 1024 });
-  } catch (e) { console.error('摘要失败', e.message); return prevSummary || ''; }
+  } catch (e) { console.error('摘要失败', e.message); return null; }
 }
 
 export function listMemories(characterId) {
-  return db.prepare('SELECT id,type,content,importance,keywords,pinned,source,created_at FROM memories WHERE character_id=? ORDER BY pinned DESC, importance DESC, created_at DESC').all(characterId)
-    .map((r) => ({ ...r, keywords: JSON.parse(r.keywords || '[]') }));
+  return listMemoryRows(characterId);
 }
 
-export function deleteMemory(id) {
-  db.prepare('DELETE FROM memories WHERE id=?').run(id);
-  try { db.prepare('DELETE FROM memories_fts WHERE rowid=?').run(id); } catch {}
+export function deleteMemory(characterId, id) {
+  return deleteMemoryRow(characterId, id);
 }
 export function deleteAllMemories(characterId) {
-  // 先清理 FTS 索引（此时主表行仍在，子查询才能取到 id），再删主表，
-  // 否则先删主表会导致子查询查不到任何行、FTS 残留孤儿索引。
-  try {
-    db.prepare('DELETE FROM memories_fts WHERE rowid IN (SELECT id FROM memories WHERE character_id=?)').run(characterId);
-  } catch (e) { console.error('FTS 清理失败', e.message); }
-  db.prepare('DELETE FROM memories WHERE character_id=?').run(characterId);
+  deleteAllMemoryRows(characterId);
 }
-export function setPinned(id, pinned) {
-  db.prepare('UPDATE memories SET pinned=? WHERE id=?').run(pinned ? 1 : 0, id);
+export function setPinned(characterId, id, pinned) {
+  return setPinnedRow(characterId, id, pinned);
 }

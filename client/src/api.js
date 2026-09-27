@@ -23,6 +23,12 @@ export const api = {
   getCharacter: (id) => req('GET', `/api/characters/${id}`),
   createCharacter: (fd) => req('POST', '/api/characters', fd, true),
   updateCharacter: (id, fd) => req('PUT', `/api/characters/${id}`, fd, true),
+  uploadExpression: (id, name, file) => {
+    const fd = new FormData();
+    fd.append('expression', name);
+    fd.append('image', file);
+    return req('POST', `/api/characters/${id}/expressions`, fd, true);
+  },
   deleteCharacter: (id) => req('DELETE', `/api/characters/${id}`),
 
   // 会话
@@ -38,7 +44,7 @@ export const api = {
   addMemory: (cid, data) => req('POST', `/api/memories/${cid}`, data),
   deleteMemory: (cid, id) => req('DELETE', `/api/memories/${cid}/${id}`),
   deleteAllMemories: (cid) => req('DELETE', `/api/memories/${cid}/all`),
-  pinMemory: (id, pinned) => req('POST', `/api/memories/${id}/pin`, { pinned }),
+  pinMemory: (cid, id, pinned) => req('POST', `/api/memories/${cid}/${id}/pin`, { pinned }),
 
   // 世界书
   listLore: (cid) => req('GET', `/api/lorebook/${cid}`),
@@ -107,6 +113,14 @@ export const api = {
 
 export function avatarUrl(avatar) {
   return avatar ? `${base}/api/avatar/${avatar}` : null;
+}
+
+export function backgroundUrl(background) {
+  return background ? `${base}/api/background/${background}` : null;
+}
+
+export function expressionUrl(file) {
+  return file ? `${base}/api/expression/${file}` : null;
 }
 
 export function imageUrl(file) {

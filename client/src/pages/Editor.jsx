@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import { api, avatarUrl } from '../api.js';
+import { useNavigate, useParams, useLocation } from 'react-router-dom';
+import { api, avatarUrl, backgroundUrl, expressionUrl } from '../api.js';
 import { useToast } from '../components/Toast.jsx';
 import useGoBack from '../hooks/useGoBack.js';
 import Avatar from '../components/Avatar.jsx';
 import Icon from '../components/Icons.jsx';
 import Modal from '../components/Modal.jsx';
+import { parseCharacterCardText } from '../card.js';
 
 function fileToPng(file) {
   return new Promise((resolve, reject) => {
@@ -25,19 +26,26 @@ function fileToPng(file) {
   });
 }
 
-const EMPTY = { name: '', description: '', personality: '', scenario: '', first_mes: '', mes_example: '', creator: '', tags: '', talkativeness: 0.5, nsfw: false, minor: false, voice: null };
+const EMPTY = { name: '', description: '', personality: '', scenario: '', first_mes: '', mes_example: '', creator: '', tags: '', talkativeness: 0.5, nsfw: false, minor: false, voice: null, chat_mode: 'bubble', rich_ui: false, reply_language: 'auto', background: '', system_prompt: '', post_history_instructions: '', alternate_greetings: [] };
 
 export default function Editor() {
   const { id } = useParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const goBack = useGoBack(id ? `/chat/${id}` : '/characters');
   const toast = useToast();
-  const [form, setForm] = useState(EMPTY);
+  const [form, setForm] = useState(() => ({ ...EMPTY, ...(location.state?.card || {}) }));
   const [avatarFile, setAvatarFile] = useState(null);
   const [avatarChanged, setAvatarChanged] = useState(false);
+  const [backgroundFile, setBackgroundFile] = useState(null);
   const [existingAvatar, setExistingAvatar] = useState(null);
   const [saving, setSaving] = useState(false);
   const [voices, setVoices] = useState({ preset: [], custom: [] });
+  const [expressionName, setExpressionName] = useState('joy');
+  const [expressionFile, setExpressionFile] = useState(null);
+  const [expressionBusy, setExpressionBusy] = useState(false);
+  const [pasteOpen, setPasteOpen] = useState(!id);
+  const [pasteText, setPasteText] = useState('');
   const fileRef = useRef();
   // 自定义音色上传
   const [voiceModal, setVoiceModal] = useState(false);
@@ -111,16 +119,48 @@ export default function Editor() {
     catch { toast('图片读取失败', 'err'); }
   };
 
+  const onPickBackground = (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) return toast('背景只支持 PNG、JPEG 或 WebP', 'err');
+    if (file.size > 8 * 1024 * 1024) return toast('背景图片不能超过 8MB', 'err');
+    setBackgroundFile(file);
+  };
+
+  const addExpression = async () => {
+    if (!id || !expressionFile) return;
+    setExpressionBusy(true);
+    try {
+      const saved = await api.uploadExpression(id, expressionName.trim().toLowerCase(), expressionFile);
+      setForm((current) => ({ ...current, expression_images: { ...(current.expression_images || {}), [saved.expression]: saved.file } }));
+      setExpressionFile(null);
+      toast('表情立绘已保存');
+    } catch (e) { toast(e.message, 'err'); } finally { setExpressionBusy(false); }
+  };
+
+  const fillFromPasted = () => {
+    try {
+      const card = parseCharacterCardText(pasteText);
+      setForm((current) => ({ ...current, ...card }));
+      setPasteOpen(false);
+      toast('已识别并填入字段，请核对后保存');
+    } catch (e) { toast(e.message, 'err'); }
+  };
+
   const save = async () => {
     if (!form.name.trim()) { toast('请填写角色名称', 'err'); return; }
     setSaving(true);
     const fd = new FormData();
     Object.entries(form).forEach(([k, v]) => {
+      if (k === 'background' && backgroundFile) return;
       if (k === 'tags') fd.append('tags', v);
       else if (k === 'voice') fd.append('voice', v ? JSON.stringify(v) : '');
+      else if (k === 'alternate_greetings' || k === 'expression_images') fd.append(k, JSON.stringify(v || (k === 'expression_images' ? {} : [])));
       else fd.append(k, v);
     });
     if (avatarChanged && avatarFile) fd.append('avatar', avatarFile);
+    if (backgroundFile) fd.append('background', backgroundFile);
     try {
       const saved = id ? await api.updateCharacter(id, fd) : await api.createCharacter(fd);
       toast(id ? '已保存' : '角色已创建');
@@ -138,6 +178,21 @@ export default function Editor() {
         <div className="topbar-spacer" />
       </div>
       <div className="page page-narrow" style={{ paddingTop: 12 }}>
+        {!id && (
+          <div className="paste-card-box">
+            <div className="section-head" style={{ marginBottom: 2 }}>
+              <div>
+                <div className="section-title" style={{ fontSize: 17 }}>从角色卡 JSON 快速填充</div>
+                <div className="field-hint" style={{ marginTop: 4 }}>把网页版 AI 生成的角色卡内容整段粘贴进来，自动识别字段。</div>
+              </div>
+              <button type="button" className="btn btn-sm" onClick={() => setPasteOpen((v) => !v)}>{pasteOpen ? '收起' : '展开'}</button>
+            </div>
+            {pasteOpen && <>
+              <textarea className="textarea paste-card-input" value={pasteText} onChange={(e) => setPasteText(e.target.value)} placeholder={'粘贴完整 JSON，例如：{ "name": "角色名", "description": "..." }'} />
+              <button type="button" className="btn btn-primary" style={{ marginTop: 10 }} disabled={!pasteText.trim()} onClick={fillFromPasted}><Icon name="spark" size={15} /> 识别并填写字段</button>
+            </>}
+          </div>
+        )}
         <div style={{ display: 'flex', gap: 16, alignItems: 'center', marginBottom: 20 }}>
         {preview ? <img className="avatar" src={preview} width={64} height={64} style={{ width: 64, height: 64 }} alt="" />
           : <Avatar name={form.name} size={64} />}
@@ -152,8 +207,47 @@ export default function Editor() {
       <div className="field"><label>简介 / 描述</label><textarea className="textarea" value={form.description} onChange={(e) => set('description', e.target.value)} placeholder="角色的背景、外貌、身份…" /></div>
       <div className="field"><label>性格</label><textarea className="textarea" value={form.personality} onChange={(e) => set('personality', e.target.value)} placeholder="开朗、傲娇、冷静…" /></div>
       <div className="field"><label>场景</label><input className="input" value={form.scenario} onChange={(e) => set('scenario', e.target.value)} placeholder="雨夜的酒馆吧台前…" /></div>
+      <div className="field"><label>聊天呈现方式</label>
+        <select className="select" value={form.chat_mode || 'bubble'} onChange={(e) => set('chat_mode', e.target.value)}>
+          <option value="bubble">气泡聊天（适合日常对话）</option>
+          <option value="story">剧情对话（对白与动作并存）</option>
+          <option value="novel">视觉小说（长段落与场景）</option>
+          <option value="immersive">沉浸式双栏（角色封面与剧情对话）</option>
+        </select>
+        <div className="field-hint">每个角色独立设置；回复不会再按字数自动拆成多条消息。</div>
+      </div>
+      <div className="field"><label>回复语言</label>
+        <select className="select" value={form.reply_language || 'auto'} onChange={(e) => set('reply_language', e.target.value)}>
+          <option value="auto">跟随用户与角色自然选择</option>
+          <option value="zh">始终简体中文</option>
+          <option value="en">始终 English</option>
+        </select>
+      </div>
+      <div className="field"><label>聊天背景</label>
+        {form.background && !backgroundFile && <img src={backgroundUrl(form.background)} alt="当前聊天背景" className="editor-background-preview" />}
+        {backgroundFile && <div className="field-hint">已选：{backgroundFile.name}</div>}
+        <div style={{ display: 'flex', gap: 8 }}>
+          <label className="btn btn-sm" style={{ cursor: 'pointer' }}>选择图片<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={onPickBackground} /></label>
+          {(form.background || backgroundFile) && <button type="button" className="btn btn-sm" onClick={() => { set('background', ''); setBackgroundFile(null); }}>清除背景</button>}
+        </div>
+      </div>
+      <label className="field" style={{ flexDirection: 'row', alignItems: 'center' }}><input type="checkbox" checked={!!form.rich_ui} onChange={(e) => set('rich_ui', e.target.checked)} /> 允许状态栏与进度条等沉浸式组件</label>
+      <div className="field"><label>角色表情立绘（保存角色后可上传）</label>
+        <div className="field-hint">例如 joy、sad、angry；模型可输出 [expression=joy] 切换画面。</div>
+        {id && <>
+          <div className="expression-thumbs">{Object.entries(form.expression_images || {}).map(([name, file]) => <div key={name}><img src={expressionUrl(file)} alt={name} /><span>{name}</span></div>)}</div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <input className="input" style={{ width: 130 }} value={expressionName} onChange={(e) => setExpressionName(e.target.value)} aria-label="表情名称" />
+            <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(e) => setExpressionFile(e.target.files?.[0] || null)} />
+            <button type="button" className="btn btn-sm" disabled={!expressionFile || expressionBusy} onClick={addExpression}>{expressionBusy ? '上传中…' : '上传立绘'}</button>
+          </div>
+        </>}
+      </div>
       <div className="field"><label>开场白</label><textarea className="textarea" value={form.first_mes} onChange={(e) => set('first_mes', e.target.value)} placeholder="（用户进入对话时的第一句话）" /></div>
+      <div className="field"><label>备用开场白（每行一条）</label><textarea className="textarea" value={(form.alternate_greetings || []).join('\n')} onChange={(e) => set('alternate_greetings', e.target.value.split('\n').filter(Boolean))} /></div>
       <div className="field"><label>示例对话</label><textarea className="textarea" value={form.mes_example} onChange={(e) => set('mes_example', e.target.value)} placeholder="可选，用于约束语气" /></div>
+      <div className="field"><label>角色卡系统提示词</label><textarea className="textarea" value={form.system_prompt || ''} onChange={(e) => set('system_prompt', e.target.value)} placeholder="可选；从酒馆卡导入时会自动填充" /></div>
+      <div className="field"><label>历史后的指令</label><textarea className="textarea" value={form.post_history_instructions || ''} onChange={(e) => set('post_history_instructions', e.target.value)} placeholder="可选；用于规定回复风格" /></div>
       <div className="field"><label>创建者</label><input className="input" value={form.creator} onChange={(e) => set('creator', e.target.value)} /></div>
       <div className="field"><label>标签（逗号分隔）</label><input className="input" value={form.tags} onChange={(e) => set('tags', e.target.value)} placeholder="骑士, 沉默寡言" /></div>
       <div className="field">

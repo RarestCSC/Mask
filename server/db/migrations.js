@@ -1,0 +1,158 @@
+// 顺序迁移：新库直接创建完整 schema；旧库只补缺列，保留所有历史数据。
+const migrations = [
+  {
+    version: 1, name: 'baseline', run(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+        CREATE TABLE IF NOT EXISTS characters (
+          id TEXT PRIMARY KEY, name TEXT NOT NULL, display_name TEXT, avatar TEXT,
+          description TEXT, personality TEXT, scenario TEXT, first_mes TEXT,
+          mes_example TEXT, creator TEXT, tags TEXT, spec TEXT,
+          talkativeness REAL DEFAULT 0.5, nsfw INTEGER DEFAULT 0,
+          minor INTEGER DEFAULT 0, voice TEXT, background TEXT,
+          chat_mode TEXT DEFAULT 'bubble', rich_ui INTEGER DEFAULT 0, reply_language TEXT DEFAULT 'auto',
+          system_prompt TEXT, post_history_instructions TEXT, alternate_greetings TEXT, expression_images TEXT,
+          created_at INTEGER, updated_at INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS conversations (
+          id TEXT PRIMARY KEY, character_id TEXT NOT NULL, title TEXT, summary TEXT,
+          message_count INTEGER DEFAULT 0, created_at INTEGER, updated_at INTEGER,
+          FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS messages (
+          id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, character_id TEXT NOT NULL,
+          role TEXT NOT NULL, content TEXT, created_at INTEGER, meta TEXT,
+          type TEXT DEFAULT 'text',
+          FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS memories (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, character_id TEXT NOT NULL, type TEXT,
+          content TEXT NOT NULL, importance REAL DEFAULT 0.5, keywords TEXT,
+          embedding BLOB, pinned INTEGER DEFAULT 0, source TEXT, created_at INTEGER,
+          FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
+        );
+        CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
+          content, keywords, content='memories', content_rowid='id', tokenize='unicode61'
+        );
+        CREATE TABLE IF NOT EXISTS lorebook (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, character_id TEXT NOT NULL, keys TEXT,
+          content TEXT NOT NULL, enabled INTEGER DEFAULT 1, case_sensitive INTEGER DEFAULT 0,
+          order_idx INTEGER DEFAULT 0, depth INTEGER DEFAULT 3, created_at INTEGER,
+          FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS image_gens (
+          id TEXT PRIMARY KEY, character_id TEXT NOT NULL, conversation_id TEXT,
+          message_id TEXT, prompt TEXT, negative_prompt TEXT, provider TEXT, model TEXT,
+          size TEXT, nsfw INTEGER DEFAULT 0, file TEXT, status TEXT DEFAULT 'done',
+          error TEXT, created_at INTEGER,
+          FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS voices (
+          id TEXT PRIMARY KEY, name TEXT NOT NULL, character_id TEXT, uri TEXT, file TEXT,
+          provider TEXT DEFAULT 'siliconflow', created_at INTEGER
+        );
+      `);
+      const columns = (table) => new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name));
+      for (const [table, fields] of Object.entries({
+        characters: {
+          display_name: 'TEXT', avatar: 'TEXT', description: 'TEXT', personality: 'TEXT', scenario: 'TEXT',
+          first_mes: 'TEXT', mes_example: 'TEXT', creator: 'TEXT', tags: 'TEXT', spec: 'TEXT',
+          talkativeness: 'REAL DEFAULT 0.5', nsfw: 'INTEGER DEFAULT 0', minor: 'INTEGER DEFAULT 0',
+          voice: 'TEXT', created_at: 'INTEGER', updated_at: 'INTEGER',
+          background: 'TEXT', chat_mode: "TEXT DEFAULT 'bubble'", rich_ui: 'INTEGER DEFAULT 0', reply_language: "TEXT DEFAULT 'auto'",
+          system_prompt: 'TEXT', post_history_instructions: 'TEXT', alternate_greetings: 'TEXT', expression_images: 'TEXT',
+        },
+        messages: { type: "TEXT DEFAULT 'text'", meta: 'TEXT', created_at: 'INTEGER' },
+        memories: {
+          type: 'TEXT', importance: 'REAL DEFAULT 0.5', keywords: 'TEXT', embedding: 'BLOB',
+          pinned: 'INTEGER DEFAULT 0', source: 'TEXT', created_at: 'INTEGER',
+        },
+      })) {
+        const existing = columns(table);
+        for (const [field, definition] of Object.entries(fields)) {
+          if (!existing.has(field)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${field} ${definition}`);
+        }
+      }
+      // 旧版一次性数据修正：保留用户曾修改过的标记。
+      const applied = db.prepare("SELECT value FROM settings WHERE key='minor_migrated'").get();
+      if (!applied) {
+        db.exec("UPDATE characters SET minor=1 WHERE (name='林月' OR description LIKE '%高二%' OR description LIKE '%未成年%')");
+        db.prepare("INSERT INTO settings(key,value) VALUES('minor_migrated','true')").run();
+      }
+    },
+  },
+  {
+    version: 2, name: 'memory-fts-triggers', run(db) {
+      db.exec(`
+        CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
+          INSERT INTO memories_fts(rowid,content,keywords) VALUES(new.id,new.content,new.keywords);
+        END;
+        CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
+          INSERT INTO memories_fts(memories_fts,rowid,content,keywords)
+          VALUES('delete',old.id,old.content,old.keywords);
+        END;
+        CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE OF content,keywords ON memories BEGIN
+          INSERT INTO memories_fts(memories_fts,rowid,content,keywords)
+          VALUES('delete',old.id,old.content,old.keywords);
+          INSERT INTO memories_fts(rowid,content,keywords) VALUES(new.id,new.content,new.keywords);
+        END;
+      `);
+      db.prepare("INSERT INTO memories_fts(memories_fts) VALUES('rebuild')").run();
+    },
+  },
+  {
+    version: 3, name: 'query-indexes', run(db) {
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS messages_by_conversation ON messages(conversation_id,created_at);
+        CREATE INDEX IF NOT EXISTS messages_by_character ON messages(character_id,created_at);
+        CREATE INDEX IF NOT EXISTS conversations_by_character ON conversations(character_id,updated_at);
+        CREATE INDEX IF NOT EXISTS memories_by_character ON memories(character_id,pinned);
+        CREATE INDEX IF NOT EXISTS lorebook_by_character ON lorebook(character_id,order_idx);
+      `);
+    },
+  },
+  {
+    version: 4, name: 'character-presentation', run(db) {
+      const columns = new Set(db.prepare('PRAGMA table_info(characters)').all().map((row) => row.name));
+      const fields = {
+        background: 'TEXT', chat_mode: "TEXT DEFAULT 'bubble'", rich_ui: 'INTEGER DEFAULT 0',
+        system_prompt: 'TEXT', post_history_instructions: 'TEXT', alternate_greetings: 'TEXT', expression_images: 'TEXT',
+      };
+      for (const [field, definition] of Object.entries(fields)) {
+        if (!columns.has(field)) db.exec(`ALTER TABLE characters ADD COLUMN ${field} ${definition}`);
+      }
+    },
+  },
+  {
+    version: 5, name: 'character-language', run(db) {
+      const columns = new Set(db.prepare('PRAGMA table_info(characters)').all().map((row) => row.name));
+      if (!columns.has('reply_language')) db.exec("ALTER TABLE characters ADD COLUMN reply_language TEXT DEFAULT 'auto'");
+    },
+  },
+  {
+    version: 6, name: 'character-expressions', run(db) {
+      const columns = new Set(db.prepare('PRAGMA table_info(characters)').all().map((row) => row.name));
+      if (!columns.has('expression_images')) db.exec('ALTER TABLE characters ADD COLUMN expression_images TEXT');
+    },
+  },
+];
+
+export function migrate(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL
+  )`);
+  const installed = new Set(db.prepare('SELECT version FROM schema_migrations').all().map((r) => r.version));
+  for (const migration of migrations) {
+    if (installed.has(migration.version)) continue;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      migration.run(db);
+      db.prepare('INSERT INTO schema_migrations(version,name,applied_at) VALUES(?,?,?)')
+        .run(migration.version, migration.name, Date.now());
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw new Error(`数据库迁移 ${migration.version} (${migration.name}) 失败: ${error.message}`, { cause: error });
+    }
+  }
+}

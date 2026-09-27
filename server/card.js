@@ -5,7 +5,9 @@ import { readPngMetadata } from './png.js';
 export function importCardObject(raw) {
   let data = raw;
   if (raw && (raw.spec === 'chara_card_v2' || raw.spec === 'chara_card_v3') && raw.data) data = raw.data;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('角色卡内容不是对象');
   const get = (k, fb = '') => (data[k] != null ? data[k] : fb);
+  const mask = data.extensions?.mask || {};
 
   let tags = get('tags', []);
   if (typeof tags === 'string') tags = tags.split(',').map((s) => s.trim()).filter(Boolean);
@@ -30,6 +32,9 @@ export function importCardObject(raw) {
     talkativeness,
     alternate_greetings: Array.isArray(get('alternate_greetings', [])) ? get('alternate_greetings', []) : [],
     system_prompt: get('system_prompt', ''),
+    chat_mode: mask.chat_mode || 'bubble',
+    rich_ui: !!mask.rich_ui,
+    reply_language: mask.reply_language || 'auto',
   };
 }
 
@@ -60,13 +65,13 @@ export function exportCardObject(char) {
       first_mes: char.first_mes || '',
       mes_example: char.mes_example || '',
       creator_notes: '',
-      system_prompt: '',
-      post_history_instructions: '',
+       system_prompt: char.system_prompt || '',
+       post_history_instructions: char.post_history_instructions || '',
       tags,
       creator: char.creator || '',
       character_version: '1.0',
       alternate_greetings: Array.isArray(char.alternate_greetings) ? char.alternate_greetings : [],
-      extensions: {},
+       extensions: { mask: { chat_mode: char.chat_mode || 'bubble', rich_ui: !!char.rich_ui, reply_language: char.reply_language || 'auto' } },
     },
   };
 }

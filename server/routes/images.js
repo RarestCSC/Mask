@@ -4,10 +4,11 @@ import multer from 'multer';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import db from '../db.js';
+import { getConversation, recentMessages } from '../db/repositories/conversations.js';
+import { saveImageGeneration, listImageGenerations } from '../db/repositories/media.js';
 import { IMAGES_DIR } from '../config.js';
 import { describeImage, generateImage } from '../media.js';
-import { getChar } from './chat.js';
+import { getChar } from '../chat/context.js';
 import { complete, getModelConfig } from '../llm.js';
 
 const router = express.Router();
@@ -36,7 +37,7 @@ router.post('/upload', upload.single('image'), (req, res) => {
   res.json({ file: req.file.filename, mime: req.file.mimetype, url: `/api/image/${req.file.filename}` });
 });
 
-// 识图（独立调用，供调试/预览；聊天主链路由 chat.js 内部调用 describeImage）
+// 识图（独立调用，供调试/预览；聊天主链路由 chat/service.js 调用 describeImage）
 router.post('/describe', upload.single('image'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: '缺少图片文件' });
   try {
@@ -53,13 +54,17 @@ router.post('/generate', async (req, res) => {
   const { character_id, conversation_id, prompt: userPrompt, nsfw } = req.body;
   const char = getChar(character_id);
   if (!char) return res.status(404).json({ error: '角色不存在' });
+  if (conversation_id) {
+    const conv = getConversation(conversation_id);
+    if (!conv || conv.character_id !== character_id) return res.status(400).json({ error: '会话不属于该角色' });
+  }
   // 未成年硬性禁止
   if (char.minor) return res.status(403).json({ error: '未成年角色禁止生图' });
   const cfg = getModelConfig();
   const wantNsfw = !!(nsfw && char.nsfw && cfg.allowNsfwGen && cfg.nsfwImgApiKey);
   try {
     const recent = conversation_id
-      ? db.prepare("SELECT role,content FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT 6").all(conversation_id).reverse()
+      ? recentMessages(conversation_id, 6)
         .map((m) => `${m.role === 'user' ? '用户' : '角色'}: ${m.content}`).join('\n')
       : '';
     const imgPrompt = await complete({
@@ -74,15 +79,12 @@ router.post('/generate', async (req, res) => {
     const file = await generateImage({ prompt: imgPrompt, negativePrompt, nsfw: wantNsfw });
 
     const genId = crypto.randomUUID();
-    db.prepare('INSERT INTO image_gens(id,character_id,conversation_id,prompt,negative_prompt,provider,model,size,nsfw,file,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(genId, character_id, conversation_id || null, imgPrompt, negativePrompt, wantNsfw ? 'stablediffusionapi' : 'siliconflow', wantNsfw ? cfg.nsfwImgModel : cfg.imgModel, 'auto', wantNsfw ? 1 : 0, file, 'done', Date.now());
-
     const msgId = crypto.randomUUID();
+    saveImageGeneration({ id: genId, characterId: character_id, conversationId: conversation_id, messageId: msgId,
+      prompt: imgPrompt, negativePrompt, provider: wantNsfw ? 'stablediffusionapi' : 'siliconflow',
+      model: wantNsfw ? cfg.nsfwImgModel : cfg.imgModel, size: 'auto', nsfw: wantNsfw,
+      file, caption: userPrompt || '生成图片' });
     const meta = JSON.stringify({ file, mime: 'image/png', caption: userPrompt || '生成图片', provider: wantNsfw ? 'stablediffusionapi' : 'siliconflow', nsfw: wantNsfw ? 1 : 0 });
-    if (conversation_id) {
-      db.prepare('INSERT INTO messages(id,conversation_id,character_id,role,content,type,created_at,meta) VALUES(?,?,?,?,?,?,?,?)')
-        .run(msgId, conversation_id, character_id, 'assistant', userPrompt || '[图片]', 'image', Date.now(), meta);
-    }
     res.json({ message: { id: msgId, role: 'assistant', type: 'image', content: userPrompt || '[图片]', meta }, file });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -91,8 +93,7 @@ router.post('/generate', async (req, res) => {
 
 // 生成记录（角色画廊）
 router.get('/list/:characterId', (req, res) => {
-  const rows = db.prepare('SELECT * FROM image_gens WHERE character_id=? ORDER BY created_at DESC').all(req.params.characterId);
-  res.json(rows);
+  res.json(listImageGenerations(req.params.characterId));
 });
 
 export default router;

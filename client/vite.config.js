@@ -10,7 +10,15 @@ export default defineConfig({
   server: {
     host: true,
     port: 5173,
-    proxy: { '/api': 'http://localhost:3000' },
+    proxy: Object.fromEntries(['/api', '/pair'].map((route) => [route, {
+      target: 'http://localhost:3000',
+      configure(proxy) {
+        proxy.on('proxyReq', (proxyReq, req) => {
+          // 不信任浏览器传来的同名请求头。
+          proxyReq.setHeader('X-Mask-Client-IP', req.socket.remoteAddress);
+        });
+      },
+    }])),
   },
   build: { outDir: '../dist', emptyOutDir: true },
 });

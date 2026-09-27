@@ -1,13 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
 import { useToast } from '../components/Toast.jsx';
 import useGoBack from '../hooks/useGoBack.js';
 import Avatar from '../components/Avatar.jsx';
 import Icon from '../components/Icons.jsx';
+import { parseCharacterCardText } from '../card.js';
 
 function download(url) { const a = document.createElement('a'); a.href = url; a.click(); }
 
 export default function Import() {
+  const navigate = useNavigate();
   const goBack = useGoBack('/characters');
   const toast = useToast();
   const [files, setFiles] = useState([]);
@@ -15,6 +18,8 @@ export default function Import() {
   const [result, setResult] = useState(null);
   const [drag, setDrag] = useState(false);
   const [chars, setChars] = useState([]);
+  const [pasted, setPasted] = useState('');
+  const [pasteError, setPasteError] = useState('');
   const fileRef = useRef();
 
   const loadChars = () => api.listCharacters().then(setChars).catch(() => {});
@@ -32,6 +37,13 @@ export default function Import() {
       setFiles([]);
     } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); }
   };
+  const recognizePasted = () => {
+    try {
+      const card = parseCharacterCardText(pasted);
+      setPasteError('');
+      navigate('/editor', { state: { card } });
+    } catch (e) { setPasteError(e.message); }
+  };
 
   return (
     <div className="chat-shell">
@@ -43,6 +55,14 @@ export default function Import() {
       <div className="page page-narrow" style={{ paddingTop: 12 }}>
 
       <div className="section-sub" style={{ marginBottom: 14 }}>兼容 SillyTavern / TavernAI V1、V2（PNG 与 JSON）</div>
+
+      <div className="paste-card-box">
+        <div className="section-title" style={{ fontSize: 18 }}>直接粘贴角色卡 JSON</div>
+        <div className="field-hint" style={{ margin: '6px 0 10px' }}>适合 iPhone：从网页版 AI 复制完整 JSON，粘贴后识别，不需要先创建文件。</div>
+        <textarea className="textarea paste-card-input" value={pasted} onChange={(e) => { setPasted(e.target.value); setPasteError(''); }} placeholder={'粘贴这里，例如：{ "name": "夜刃", "description": "..." }'} />
+        {pasteError && <div className="field-hint" style={{ color: 'var(--danger)', marginTop: 6 }}>{pasteError}</div>}
+        <button className="btn btn-primary" style={{ marginTop: 10 }} onClick={recognizePasted}><Icon name="spark" size={15} /> 识别并填写角色</button>
+      </div>
 
       <div
         onDragOver={(e) => { e.preventDefault(); setDrag(true); }}

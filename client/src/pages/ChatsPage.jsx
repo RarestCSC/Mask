@@ -50,6 +50,7 @@ export default function ChatsPage() {
       <div className="topbar wechat-topbar">
         <div className="topbar-title">消息</div>
         <div className="topbar-spacer" />
+        <button className="btn btn-icon btn-ghost" onClick={() => navigate('/import')} title="粘贴或导入角色卡" aria-label="粘贴或导入角色卡"><Icon name="import" size={20} /></button>
         <button className="btn btn-icon btn-ghost" onClick={() => navigate('/editor')}><Icon name="plus" size={22} /></button>
       </div>
 

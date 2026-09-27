@@ -3,6 +3,7 @@
 const { app, BrowserWindow, dialog } = require('electron');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 
 // 若环境错误地把 Electron 设为 Node 模式，会导致 require('electron') 失败，必须清除
 if (process.env.ELECTRON_RUN_AS_NODE) delete process.env.ELECTRON_RUN_AS_NODE;
@@ -17,7 +18,6 @@ function findNodeBin() {
   if (process.env.MASK_NODE_BIN) return process.env.MASK_NODE_BIN;
   const fs = require('node:fs');
   const candidates = [
-    '/Users/rarestcsc/.workbuddy/binaries/node/versions/22.22.2/bin/node',
     '/opt/homebrew/bin/node',
     '/usr/local/bin/node',
   ];
@@ -25,28 +25,13 @@ function findNodeBin() {
   return 'node';
 }
 
-// 释放被占用的端口：关闭任何遗留的 Mask 后端服务进程（多为上次关窗未退出的孤儿进程）
-function freePort(port) {
-  return new Promise((resolve) => {
-    if (process.env.MASK_NO_PORT_FREE) return resolve();
-    try {
-      const { execSync } = require('node:child_process');
-      const out = execSync(`lsof -ti tcp:${port} -sTCP:LISTEN 2>/dev/null || true`).toString().trim();
-      const pids = out.split('\n').filter(Boolean).map(Number);
-      if (pids.length) {
-        pids.forEach((p) => { try { process.kill(p, 'SIGTERM'); } catch { /* 已退出 */ } });
-      }
-    } catch { /* 忽略 */ }
-    resolve();
-  });
-}
-
 function startServer() {
   return new Promise((resolve, reject) => {
     const nodeBin = findNodeBin();
+    const instanceId = randomUUID();
     const serverEntry = path.join(ROOT, 'server', 'index.js');
     // 清理可能从 npm 脚本继承来的 ELECTRON_NO_LISTEN / ELECTRON_RUN_AS_NODE，避免服务器不监听
-    const env = { ...process.env };
+    const env = { ...process.env, MASK_INSTANCE_ID: instanceId };
     delete env.ELECTRON_NO_LISTEN;
     delete env.ELECTRON_RUN_AS_NODE;
 
@@ -73,6 +58,14 @@ function startServer() {
 
     let stderrBuf = '';
     let done = false;
+    let timer;
+    const fail = (error) => {
+      if (done) return;
+      done = true;
+      clearInterval(timer);
+      if (serverProc && !serverProc.killed) serverProc.kill('SIGTERM');
+      reject(error);
+    };
 
     const launch = () => {
       serverProc = spawn(nodeBin, ['--experimental-sqlite', serverEntry], {
@@ -85,30 +78,28 @@ function startServer() {
         stderrBuf += d.toString();
         process.stderr.write(`[server] ${d}`);
       });
-      serverProc.on('error', (e) => { if (!done) reject(e); });
+      serverProc.on('error', fail);
       serverProc.on('exit', (code) => {
         if (done) return;
         const isPort = stderrBuf.includes('EADDRINUSE') || stderrBuf.includes('address already in use');
         const msg = isPort
           ? `端口 ${PORT} 仍被占用，无法启动后端。请先关闭占用该端口的程序后重试。`
           : `后端服务已退出（退出码 ${code}）。\n${stderrBuf.slice(-800)}`;
-        reject(new Error(msg));
+        fail(new Error(msg));
       });
     };
 
-    // 启动前先释放可能残留的端口占用（解决「关窗后服务未退出」导致的 EADDRINUSE）
-    (async () => {
-      await freePort(PORT);
-      await new Promise((r) => setTimeout(r, 600));
-      launch();
-    })();
+    launch();
 
     // 轮询端口，直到服务就绪
     const startedAt = Date.now();
-    const timer = setInterval(async () => {
+    timer = setInterval(async () => {
+      if (done) return;
       try {
-        const res = await fetch(`http://localhost:${PORT}/api/characters`);
+        const res = await fetch(`http://localhost:${PORT}/api/health`);
         if (res.ok) {
+          const health = await res.json();
+          if (done || health.instanceId !== instanceId) return;
           clearInterval(timer);
           done = true;
           // 服务就绪后，替换 exit 监听器：仅在窗口仍存在时提示意外停止
@@ -123,9 +114,7 @@ function startServer() {
         }
       } catch { /* 还没起来 */ }
       if (Date.now() - startedAt > 25000) {
-        clearInterval(timer);
-        done = true;
-        reject(new Error(`服务在 25 秒内未能启动。\n${stderrBuf.slice(-800)}`));
+        fail(new Error(`服务在 25 秒内未能启动。\n${stderrBuf.slice(-800)}`));
       }
     }, 300);
   });

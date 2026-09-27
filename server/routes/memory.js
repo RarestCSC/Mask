@@ -1,6 +1,6 @@
 // 记忆管理 API
 import express from 'express';
-import db from '../db.js';
+import { getCharacter } from '../db/repositories/characters.js';
 import { listMemories, storeMemory, deleteMemory, deleteAllMemories, setPinned } from '../memoryEngine.js';
 
 const router = express.Router();
@@ -10,12 +10,13 @@ router.get('/:characterId', (req, res) => res.json(listMemories(req.params.chara
 router.post('/:characterId', async (req, res) => {
   const { type = 'manual', content, keywords = [], pinned = 0 } = req.body;
   if (!content) return res.status(400).json({ error: '内容不能为空' });
+  if (!getCharacter(req.params.characterId)) return res.status(404).json({ error: '角色不存在' });
   const id = await storeMemory(req.params.characterId, { type, content, keywords: Array.isArray(keywords) ? keywords : [], pinned });
   res.status(201).json({ id });
 });
 
-router.post('/:id/pin', (req, res) => {
-  setPinned(req.params.id, req.body.pinned ? 1 : 0);
+router.post('/:characterId/:id/pin', (req, res) => {
+  if (!setPinned(req.params.characterId, req.params.id, req.body.pinned ? 1 : 0)) return res.status(404).json({ error: '记忆不存在' });
   res.json({ ok: true });
 });
 
@@ -28,7 +29,7 @@ router.delete('/:characterId/all', (req, res) => {
 });
 
 router.delete('/:characterId/:id', (req, res) => {
-  deleteMemory(req.params.id);
+  if (!deleteMemory(req.params.characterId, req.params.id)) return res.status(404).json({ error: '记忆不存在' });
   res.json({ ok: true });
 });
 

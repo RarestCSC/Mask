@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import useMediaQuery from '../hooks/useMediaQuery.js';
 import useUserProfile from '../hooks/useUserProfile.js';
-import { api, chatStream, imageUrl } from '../api.js';
+import { api, chatStream, imageUrl, backgroundUrl, expressionUrl } from '../api.js';
 import { useToast } from '../components/Toast.jsx';
 import Avatar from '../components/Avatar.jsx';
 import Icon from '../components/Icons.jsx';
@@ -12,6 +12,9 @@ import VoiceBubble from '../components/VoiceBubble.jsx';
 import CallScreen from '../components/CallScreen.jsx';
 import ImageGallery from '../components/ImageGallery.jsx';
 import useMediaRecorder from '../hooks/useMediaRecorder.js';
+import RichMessage from '../components/RichMessage.jsx';
+import ImmersiveProfile from '../components/ImmersiveProfile.jsx';
+import ConfirmDialog from '../components/ConfirmDialog.jsx';
 
 // 移动端左边缘右滑返回手势
 function useSwipeBack(onBack) {
@@ -94,6 +97,8 @@ export default function Chat() {
   const [genNsfw, setGenNsfw] = useState(false);
   const [genLoading, setGenLoading] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [confirmState, setConfirmState] = useState(null);
   const { profile } = useUserProfile();
   const recorder = useMediaRecorder();
   const bottomRef = useRef();
@@ -142,13 +147,7 @@ export default function Chat() {
       setInput('');
       streamChat(text);
     } else {
-      const lastUser = [...messages].reverse().find((m) => m.role === 'user');
-      setMessages((ms) => {
-        const copy = [...ms];
-        if (copy.length && copy[copy.length - 1].role === 'assistant') copy.pop();
-        return copy;
-      });
-      streamChat(lastUser?.content || '', true);
+      streamChat('', true);
     }
   };
 
@@ -156,10 +155,17 @@ export default function Chat() {
     setStreaming(true);
     setMessages((ms) => [...ms, { id: 'tmp', role: 'assistant', content: '', _ph: true }]);
     let acc = '';
+    let activeConvId = convId;
+    const refreshMessages = () => {
+      if (!activeConvId) return;
+      api.getMessages(activeConvId).then((items) => {
+        setMessages(items.map((m) => ({ ...m, meta: safeMeta(m.meta) })));
+      }).catch(() => {});
+    };
     chatStream(
       { conversation_id: convId, character_id: characterId, message: text, regenerate, images, voice },
       {
-        onConv: (id) => { setConvId(id); localStorage.setItem(`mask:lastConv:${characterId}`, id); },
+        onConv: (id) => { activeConvId = id; setConvId(id); localStorage.setItem(`mask:lastConv:${characterId}`, id); },
         onToken: (t) => { acc += t; setMessages((ms) => ms.map((m) => (m.id === 'tmp' ? { ...m, content: acc } : m))); },
         onDone: (payload) => {
           const list = Array.isArray(payload) ? payload : (payload ? [payload] : []);
@@ -170,11 +176,22 @@ export default function Chat() {
           });
           setStreaming(false);
           loadConvs();
+          refreshMessages();
         },
         onMemory: (cnt) => { if (cnt) toast(`已自动记住 ${cnt} 条新记忆`); },
-        onError: (err) => { toast(err, 'err'); setMessages((ms) => ms.filter((m) => m.id !== 'tmp')); setStreaming(false); },
+        onError: (err) => {
+          toast(err, 'err');
+          setMessages((ms) => ms.filter((m) => m.id !== 'tmp'));
+          setStreaming(false);
+          refreshMessages();
+        },
       }
-    );
+    ).catch((e) => {
+      toast(e.message, 'err');
+      setMessages((ms) => ms.filter((m) => m.id !== 'tmp'));
+      setStreaming(false);
+      refreshMessages();
+    });
   };
 
   const onKey = (e) => {
@@ -194,17 +211,25 @@ export default function Chat() {
   };
 
   const clearChatHistory = () => {
-    if (!confirm('确定清空该角色的全部聊天记录吗？此操作不可恢复。')) return;
-    api.clearConversations(characterId)
-      .then(() => {
-        setConvId(null);
-        setMessages([]);
-        setConversations([]);
-        localStorage.removeItem(`mask:lastConv:${characterId}`);
-        setMenuOpen(false);
-        toast('已清除聊天记录');
-      })
-      .catch((e) => toast(e.message, 'err'));
+    setConfirmState({
+      title: '清除聊天记录',
+      message: '确定清空该角色的全部聊天记录吗？此操作不可恢复。',
+      confirmText: '清除记录',
+      danger: true,
+      onConfirm: () => {
+        setConfirmState(null);
+        api.clearConversations(characterId)
+          .then(() => {
+            setConvId(null);
+            setMessages([]);
+            setConversations([]);
+            localStorage.removeItem(`mask:lastConv:${characterId}`);
+            setMenuOpen(false);
+            toast('已清除聊天记录');
+          })
+          .catch((e) => toast(e.message, 'err'));
+      },
+    });
   };
 
   const sendImage = async (file) => {
@@ -269,36 +294,58 @@ export default function Chat() {
   };
 
   const deleteMessage = (id) => {
-    if (!confirm('删除这条消息？')) return;
-    if (!convId) { setMessages((ms) => ms.filter((m) => m.id !== id)); return; }
-    api.deleteMessage(convId, id)
-      .then(() => setMessages((ms) => ms.filter((m) => m.id !== id)))
-      .catch((e) => toast(e.message, 'err'));
+    setConfirmState({
+      title: '删除消息',
+      message: '删除这条消息？',
+      confirmText: '删除',
+      danger: true,
+      onConfirm: () => {
+        setConfirmState(null);
+        if (!convId) { setMessages((ms) => ms.filter((m) => m.id !== id)); return; }
+        api.deleteMessage(convId, id)
+          .then(() => setMessages((ms) => ms.filter((m) => m.id !== id)))
+          .catch((e) => toast(e.message, 'err'));
+      },
+    });
   };
 
   if (!character) return <div className="empty"><div>加载中…</div></div>;
 
+  const latestExpression = [...messages].reverse().filter((m) => m.role === 'assistant')
+    .map((m) => m.content?.match(/\[expression=([a-z0-9_-]+)\]/i)?.[1]?.toLowerCase())
+    .find((name) => name && character.expression_images?.[name]);
+  const sprite = latestExpression && character.expression_images?.[latestExpression];
+  const immersive = character.chat_mode === 'immersive';
+
   return (
-    <div className="chat-shell">
+    <div className={`chat-shell chat-mode-${character.chat_mode || 'bubble'}${immersive ? ' immersive-shell' : ''}`} style={character.background ? { '--chat-bg-image': `url("${backgroundUrl(character.background)}")` } : undefined}>
+      {immersive && !isMobile && <ImmersiveProfile character={character} profile={profile} onClose={() => navigate('/characters')} onEdit={() => navigate(`/editor/${characterId}`)} />}
+      <div className="chat-main-pane">
       <div className="chat-head">
         {isMobile && <button className="btn btn-icon btn-ghost" onClick={() => navigate('/')} aria-label="返回"><Icon name="back" size={22} /></button>}
-        <button className="avatar-tap" title="编辑角色" onClick={() => navigate(`/editor/${characterId}`)}>
+        {!immersive && <button className="avatar-tap" title="编辑角色" onClick={() => navigate(`/editor/${characterId}`)}>
           <Avatar avatar={character.avatar} name={character.name} size={40} />
-        </button>
+        </button>}
         <div className="chat-head-info">
           <div className="chat-head-name">{character.name}</div>
         </div>
-        {!isMobile && (
+        {!isMobile && !immersive && (
           <>
             <button className="btn btn-icon btn-ghost" title="返回" onClick={() => navigate('/')}><Icon name="back" size={18} /></button>
             <button className="btn btn-icon btn-ghost" title="刷新" onClick={() => window.location.reload()}><Icon name="refresh" size={18} /></button>
           </>
         )}
-        <button className="btn btn-icon btn-ghost" title="语音通话" onClick={() => setInCall(true)}><Icon name="phone" size={20} /></button>
-        <button className="btn btn-icon btn-ghost" title="更多" onClick={() => setMenuOpen(true)}><Icon name="more" size={20} /></button>
+        <button className={`btn btn-ghost ${immersive ? 'immersive-head-action' : 'btn-icon'}`} title="语音通话" aria-label="语音通话" onClick={() => setInCall(true)}><Icon name="phone" size={20} />{immersive && <span>语音通话</span>}</button>
+        {immersive && <button className="btn btn-ghost immersive-head-action" title="角色资料" aria-label="角色资料" onClick={() => isMobile ? setProfileOpen(true) : navigate(`/editor/${characterId}`)}><Icon name="book" size={20} /><span>{isMobile ? '资料' : '角色设定'}</span></button>}
+        <button className={`btn btn-ghost ${immersive ? 'immersive-head-action' : 'btn-icon'}`} title="更多" aria-label="更多" onClick={() => setMenuOpen(true)}><Icon name="more" size={20} />{immersive && <span>更多</span>}</button>
       </div>
 
       <div className="chat-body">
+        {sprite && character.chat_mode !== 'bubble' && <img className="chat-expression-sprite" src={expressionUrl(sprite)} alt={`${character.name}：${latestExpression}`} />}
+        {immersive && (character.scenario || character.description) && <section className="immersive-story-intro" aria-label="剧情简介">
+          <span className="immersive-story-label">剧情简介</span>
+          <p>{character.scenario || character.description}</p>
+        </section>}
         {messages.length === 0 && (
           <div className="msg-row bot">
             <button className="avatar-tap" title="编辑角色" onClick={() => navigate(`/editor/${characterId}`)}>
@@ -329,7 +376,7 @@ export default function Chat() {
                   />
                 </button>
                 <div className="msg-bubble-wrap">
-                  <div className={`bubble ${m.role === 'user' ? 'user' : 'bot'}${isImage ? ' bubble-image' : ''}${m.type === 'voice' ? ' bubble-voice' : ''}`}>
+              <div className={`bubble ${m.role === 'user' ? 'user' : 'bot'}${isImage ? ' bubble-image' : ''}${m.type === 'voice' ? ' bubble-voice' : ''}`}>
                     {isImage ? (
                       <>
                         {meta.file ? (
@@ -342,7 +389,7 @@ export default function Chat() {
                     ) : m.type === 'voice' ? (
                       <VoiceBubble meta={meta} text={m.content} />
                     ) : (
-                      m.content || (m._ph ? <span className="typing"><span /><span /><span /></span> : '')
+                      m.content ? <RichMessage content={m.content} enabled={m.role === 'assistant' && (!!character.rich_ui || !!Object.keys(character.expression_images || {}).length)} /> : (m._ph ? <span className="typing"><span /><span /><span /></span> : '')
                     )}
                   </div>
                   {!m._ph && (
@@ -445,6 +492,10 @@ export default function Chat() {
       {galleryOpen && <ImageGallery characterId={characterId} onClose={() => setGalleryOpen(false)} />}
 
       {inCall && <CallScreen character={character} onClose={() => setInCall(false)} />}
+
+      {confirmState && <ConfirmDialog {...confirmState} onCancel={() => setConfirmState(null)} />}
+      </div>
+      {immersive && isMobile && profileOpen && <ImmersiveProfile character={character} profile={profile} onClose={() => setProfileOpen(false)} onEdit={() => { setProfileOpen(false); navigate(`/editor/${characterId}`); }} />}
     </div>
   );
 }

@@ -3,13 +3,14 @@ import express from 'express';
 import multer from 'multer';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
-import db from '../db.js';
 import { AUDIO_DIR } from '../config.js';
+import { listVoices, saveVoice } from '../db/repositories/media.js';
 import { getModelConfig, streamChat } from '../llm.js';
 import { transcribe, synthesize, uploadCustomVoice, getCharacterVoice, resolveVoiceId } from '../voice.js';
-import { getChar, matchLorebook, buildSystem, splitTextSegments } from './chat.js';
+import { getChar, matchLorebook, buildSystem } from '../chat/context.js';
+import { splitTextSegments } from '../chat/text.js';
 import { retrieveMemories } from '../memoryEngine.js';
+import { getConversation, createConversation, insertMessage, syncConversation } from '../db/repositories/conversations.js';
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
@@ -51,8 +52,7 @@ router.post('/tts', async (req, res) => {
 
 // 音色列表（预置 + 自定义）
 router.get('/voices', (req, res) => {
-  const custom = db.prepare('SELECT id,name,uri FROM voices ORDER BY created_at DESC').all();
-  res.json({ preset: PRESET_VOICES, custom });
+  res.json({ preset: PRESET_VOICES, custom: listVoices() });
 });
 
 // 上传自定义音色
@@ -63,8 +63,7 @@ router.post('/voices/upload', upload.single('audio'), async (req, res) => {
   try {
     const uri = await uploadCustomVoice(req.file.buffer, req.file.mimetype, name, text);
     const id = crypto.randomUUID();
-    db.prepare('INSERT INTO voices(id,name,uri,created_at) VALUES(?,?,?,?)').run(id, name, uri, Date.now());
-    res.json({ id, name, uri });
+    res.json(saveVoice(id, name, uri));
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -159,11 +158,9 @@ async function replyCall(session, userText) {
   // 持久化这轮消息
   try {
     const now = Date.now();
-    db.prepare('INSERT INTO messages(id,conversation_id,character_id,role,content,type,created_at) VALUES(?,?,?,?,?,?,?)')
-      .run(crypto.randomUUID(), session.conv.id, char.id, 'user', userText, 'text', now);
-    db.prepare('INSERT INTO messages(id,conversation_id,character_id,role,content,type,created_at) VALUES(?,?,?,?,?,?,?)')
-      .run(crypto.randomUUID(), session.conv.id, char.id, 'assistant', full, 'text', now);
-    db.prepare('UPDATE conversations SET message_count=message_count+2, updated_at=? WHERE id=?').run(now, session.conv.id);
+    insertMessage(session.conv.id, { characterId: char.id, role: 'user', content: userText, createdAt: now });
+    insertMessage(session.conv.id, { characterId: char.id, role: 'assistant', content: full, createdAt: now });
+    syncConversation(session.conv.id);
   } catch (e) { console.error('通话消息持久化失败', e.message); }
 }
 
@@ -171,13 +168,10 @@ router.post('/call/start', (req, res) => {
   const { character_id, conversation_id } = req.body;
   const char = getChar(character_id);
   if (!char) return res.status(404).json({ error: '角色不存在' });
-  let conv = conversation_id ? db.prepare('SELECT * FROM conversations WHERE id=?').get(conversation_id) : null;
+  let conv = conversation_id ? getConversation(conversation_id) : null;
+  if (conversation_id && (!conv || conv.character_id !== character_id)) return res.status(400).json({ error: '会话不属于该角色' });
   if (!conv) {
-    const id = crypto.randomUUID();
-    const now = Date.now();
-    db.prepare('INSERT INTO conversations(id,character_id,title,message_count,created_at,updated_at) VALUES(?,?,?,0,?,?)')
-      .run(id, character_id, '语音通话', now, now);
-    conv = db.prepare('SELECT * FROM conversations WHERE id=?').get(id);
+    conv = createConversation(character_id, '语音通话');
   }
   const sessionId = crypto.randomUUID();
   calls.set(sessionId, new CallSession(sessionId, char, conv));

@@ -1,12 +1,12 @@
 // 服务入口：聚合路由、静态托管、头像服务、跨设备监听
 import express from 'express';
-import cors from 'cors';
 import fs from 'node:fs';
 import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
-import { PORT, HTTPS_PORT, HOST, AVATARS_DIR, AUDIO_DIR, IMAGES_DIR, ROOT } from './config.js';
+import { PORT, HTTPS_PORT, HOST, AVATARS_DIR, BACKGROUNDS_DIR, EXPRESSIONS_DIR, AUDIO_DIR, IMAGES_DIR, ROOT } from './config.js';
 import { ensureCerts, CERTS_DIR } from './certs.js';
+import { accessMiddleware, pairingUrl } from './access.js';
 
 import characters from './routes/characters.js';
 import conversations from './routes/chat.js';
@@ -20,7 +20,7 @@ import voice from './routes/voice.js';
 import { ensureDefaultConfig } from './llm.js';
 
 const app = express();
-app.use(cors());
+app.use(accessMiddleware);
 app.use(express.json({ limit: '8mb' }));
 app.use(express.urlencoded({ extended: true }));
 
@@ -40,6 +40,26 @@ app.get('/api/avatar/:name', (req, res) => {
   const fp = path.join(AVATARS_DIR, name);
   if (!fs.existsSync(fp)) return res.status(404).end();
   res.setHeader('Content-Type', 'image/png');
+  fs.createReadStream(fp).pipe(res);
+});
+
+app.get('/api/background/:name', (req, res) => {
+  const name = req.params.name;
+  if (!/^[\w-]+\.(png|jpe?g|webp)$/i.test(name)) return res.status(400).end();
+  const fp = path.join(BACKGROUNDS_DIR, name);
+  if (!fs.existsSync(fp)) return res.status(404).end();
+  const ext = name.split('.').pop().toLowerCase();
+  res.setHeader('Content-Type', { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' }[ext]);
+  fs.createReadStream(fp).pipe(res);
+});
+
+app.get('/api/expression/:name', (req, res) => {
+  const name = req.params.name;
+  if (!/^[\w-]+\.(png|jpe?g|webp|gif)$/i.test(name)) return res.status(400).end();
+  const fp = path.join(EXPRESSIONS_DIR, name);
+  if (!fs.existsSync(fp)) return res.status(404).end();
+  const ext = name.split('.').pop().toLowerCase();
+  res.setHeader('Content-Type', { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' }[ext]);
   fs.createReadStream(fp).pipe(res);
 });
 
@@ -67,8 +87,11 @@ app.get('/api/image/:name', (req, res) => {
   fs.createReadStream(fp).pipe(res);
 });
 
-// 启动时确保预置模型/Embedding 配置已落库（DeepSeek 对话 + 硅基流动 Embedding）
+// 启动时补全模型参数（密钥由用户自行配置）
 ensureDefaultConfig();
+
+// 桌面端使用 instanceId 区分自己拉起的服务与端口上已有的其他进程。
+app.get('/api/health', (req, res) => res.json({ ok: true, instanceId: process.env.MASK_INSTANCE_ID || null }));
 
 app.use('/api/characters', characters);
 app.use('/api/conversations', conversations);
@@ -126,10 +149,10 @@ function printStartBanner(port, mode = 'prod') {
   if (ips.length) {
     ips.forEach(({ interface: ifc, ip }) => {
       if (mode === 'dev') {
-        console.log(`    [${ifc}] http://${ip}:${devPort}`);
+        console.log(`    [${ifc}] ${pairingUrl(ip, devPort)}`);
       } else {
-        console.log(`    [${ifc}] 普通 http://${ip}:${port}`);
-        console.log(`    [${ifc}] 语音 https://${ip}:${HTTPS_PORT}（需信任证书）`);
+        console.log(`    [${ifc}] 普通 ${pairingUrl(ip, port)}`);
+        console.log(`    [${ifc}] 语音 ${pairingUrl(ip, HTTPS_PORT, 'https')}（需信任证书）`);
       }
     });
   } else {
@@ -137,7 +160,7 @@ function printStartBanner(port, mode = 'prod') {
   }
   console.log('');
   console.log('  iPhone 启用语音/通话（一次性）：');
-  console.log(`    1) Safari 打开 http://<局域网IP>:${port}/api/certs/ca 下载证书`);
+  console.log('    1) 使用上面的普通配对链接进入后，访问 /api/certs/ca 下载证书');
   console.log('    2) 设置 → 通用 → VPN与设备管理 → 安装描述文件');
   console.log('    3) 设置 → 通用 → 关于本机 → 证书信任设置 → 完全信任 "Mask Local CA"');
   console.log('');

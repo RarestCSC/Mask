@@ -1,8 +1,7 @@
 // LLM 适配层：OpenAI 兼容（含 DeepSeek 等）+ Gemini，支持流式
 import { getSetting, setSetting } from './db.js';
 
-// 默认使用 DeepSeek API（对话）+ 硅基流动（Embedding），用户预配置。
-// 首次启动后用户仍可在「设置」中修改。
+// 默认模型信息不包含凭据；用户在「设置」中自行配置 Key。
 const DEFAULT_MODEL_CONFIG = {
   provider: 'openai',
   baseUrl: 'https://api.deepseek.com/v1',
@@ -40,8 +39,7 @@ export function getSiliconflowKey() {
   return cfg.sfApiKey || cfg.embApiKey || '';
 }
 
-// 启动时确保预置配置已落库：仅补全缺失/为空的字段，不覆盖用户已填的有效值。
-// 这样首次启动即可直接使用 DeepSeek 对话 + 硅基流动 Embedding，无需手动配置。
+// 启动时只补全非空的预置模型参数，不覆盖用户已有配置和凭据。
 export function ensureDefaultConfig() {
   const cur = getSetting('model_config');
   if (!cur || typeof cur !== 'object') {
@@ -50,7 +48,7 @@ export function ensureDefaultConfig() {
   }
   let changed = false;
   for (const [k, v] of Object.entries(DEFAULT_MODEL_CONFIG)) {
-    if (cur[k] === undefined || cur[k] === null || cur[k] === '') { cur[k] = v; changed = true; }
+    if (v !== '' && (cur[k] === undefined || cur[k] === null || cur[k] === '')) { cur[k] = v; changed = true; }
   }
   if (changed) setSetting('model_config', cur);
 }
