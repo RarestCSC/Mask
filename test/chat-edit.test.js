@@ -51,6 +51,8 @@ test('编辑消息、从指定消息重生成、摘要不丢历史', async () =>
     cookie = pair.headers.get('set-cookie').split(';')[0];
     // 给一个假 Key：请求会被下面的 fetch mock 接住，不会真的发出去
     await request('/api/settings', { method: 'POST', body: { apiKey: 'test-key' } });
+    // 关掉成人场景的「篇幅兜底」，否则 mock 的短回复会被自动续写，打乱断言
+    await request('/api/settings', { method: 'POST', body: { adultStyle: { minChars: 0 } } });
     const character = await (await request('/api/characters', { method: 'POST', body: { name: '测试角色', nsfw: '1' } })).json();
 
     const first = await request('/api/conversations/chat', { method: 'POST', body: { character_id: character.id, message: '第一句' } });

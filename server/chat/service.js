@@ -229,7 +229,7 @@ function charParams(char) {
  * 生成回复：流式输出 + 截断自动续写 + 拒答自动重试。
  * 返回 { text, finishReason, refused, attempts }
  */
-async function generateReply({ baseMessages, send, signal, charName, allowRetry = true, params = {} }) {
+async function generateReply({ baseMessages, send, signal, charName, allowRetry = true, params = {}, minChars = 0 }) {
   const messages = [...baseMessages];
   let text = '';
   let finishReason = null;
@@ -281,6 +281,25 @@ async function generateReply({ baseMessages, send, signal, charName, allowRetry 
       }
     }
     break;
+  }
+
+  // 篇幅兜底：模型经常写两段就自己 stop（finish_reason=stop 但内容很短）。
+  // 成人场景下按 minChars 补一次，不够再补一次，最多两次。
+  while (minChars > 0 && !refused && text.trim().length < minChars && continuations < MAX_CONTINUE) {
+    continuations += 1;
+    send({ type: 'notice', text: '篇幅偏短，接着往下写…' });
+    messages.push({ role: 'assistant', content: text });
+    messages.push({ role: 'user', content: CONTINUE_PROMPT });
+    try {
+      const extra = await streamChat({ messages, onToken: (t) => send({ type: 'token', text: t }), signal, ...params });
+      if (!extra.text.trim()) break;
+      text += extra.text;
+      finishReason = extra.finishReason;
+    } catch (error) {
+      if (signal?.aborted) return { text, finishReason: 'aborted', refused: false, attempts, aborted: true };
+      console.error('补长失败', error.message);
+      break;
+    }
   }
 
   return { text, finishReason, refused, attempts };
@@ -353,7 +372,8 @@ export async function streamConversation({ character, conversationId, characterI
     retrieveMemories(characterId, userText, { limit: 8 }),
     Promise.resolve(matchLorebook(characterId, userText)),
   ]);
-  let system = buildSystem(character, memories, lore, conversation.summary, userText, getAdultStyle(getSetting));
+  const adultStyle = getAdultStyle(getSetting);
+  let system = buildSystem(character, memories, lore, conversation.summary, userText, adultStyle);
   if (imageCaptions.length) system += `\n\n【用户刚发来图片，内容描述】${imageCaptions.map((caption, i) => `\n图${i + 1}：${caption}`).join('')}\n请结合图片内容自然回应。`;
 
   const historyRows = listMessages(conversation.id)
@@ -368,6 +388,8 @@ export async function streamConversation({ character, conversationId, characterI
     signal,
     charName: character.name,
     params: charParams(character),
+    // 只在成人场景下做「篇幅兜底」，普通聊天保持模型自己的节奏
+    minChars: (character.nsfw && !character.minor && adultStyle.enabled) ? adultStyle.minChars : 0,
   });
   if (!full.trim()) throw new Error('模型未返回回复');
 

@@ -222,6 +222,11 @@ export default function Settings() {
           </select>
           <div className="field-hint">高档位会同时关闭「淡化 / 跳到事后 / 用省略号代替」这类收敛写法，并加入反审查规则。</div>
         </div>
+        <div className="field"><label>单次回复字数下限（0 = 关闭）</label>
+          <input className="input" type="number" min="0" max="3000" step="20" value={adultStyle.minChars ?? 280}
+            onChange={(e) => setAdult('minChars', parseInt(e.target.value, 10) || 0)} />
+          <div className="field-hint">实测 DeepSeek 常写两段就自己停。低于这个字数会自动接着写（最多补两次）。普通聊天不受影响。</div>
+        </div>
         <div className="field"><label>全局称呼（可选）</label><input className="input" value={adultStyle.address || ''} onChange={(e) => setAdult('address', e.target.value)} placeholder="例如：爸爸（留空则遵循角色卡）" /></div>
         <div className="field"><label>表达偏好词库（每行一条，可留空）</label>
           <textarea
