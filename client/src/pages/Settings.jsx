@@ -44,11 +44,39 @@ export default function Settings() {
   const [testingEmb, setTestingEmb] = useState(false);
   const [testResult, setTestResult] = useState(null);
   const [stats, setStats] = useState(null);
+  const [personas, setPersonas] = useState([]);
+  const [defaultPersonaId, setDefaultPersonaId] = useState(null);
+  const [personaForm, setPersonaForm] = useState(null);
   const fileRef = useRef();
 
   useEffect(() => {
     api.dataStats().then(setStats).catch(() => {});
+    api.listPersonas().then((r) => { setPersonas(r.personas || []); setDefaultPersonaId(r.defaultId); }).catch(() => {});
   }, []);
+
+  const reloadPersonas = () => api.listPersonas()
+    .then((r) => { setPersonas(r.personas || []); setDefaultPersonaId(r.defaultId); })
+    .catch(() => {});
+
+  const savePersona = async () => {
+    if (!personaForm?.name?.trim()) { toast('请填写人设名字', 'err'); return; }
+    try {
+      if (personaForm.id) await api.updatePersona(personaForm.id, personaForm);
+      else await api.createPersona(personaForm);
+      setPersonaForm(null);
+      reloadPersonas();
+      toast('人设已保存');
+    } catch (e) { toast(e.message, 'err'); }
+  };
+
+  const removePersona = async (p) => {
+    if (!confirm(`删除人设「${p.name}」？`)) return;
+    try { await api.deletePersona(p.id); reloadPersonas(); } catch (e) { toast(e.message, 'err'); }
+  };
+
+  const setDefaultPersona = async (p) => {
+    try { await api.updatePersona(p.id, { ...p, is_default: 1 }); reloadPersonas(); } catch (e) { toast(e.message, 'err'); }
+  };
 
   const testModel = async () => {
     setTesting(true); setTestResult(null);
@@ -158,6 +186,47 @@ export default function Settings() {
           <button className={`btn btn-sm ${theme === 'light' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => theme !== 'light' && toggleTheme()}>☀️ 浅色</button>
           <button className={`btn btn-sm ${theme === 'dark' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => theme !== 'dark' && toggleTheme()}>🌙 深色</button>
         </div>
+
+        <div className="section-head"><div><div className="section-title">我的人设</div><div className="section-sub">角色会知道「你是谁」，不再靠对话自己猜</div></div></div>
+        {personas.length === 0 && <div className="field-hint" style={{ marginBottom: 10 }}>还没有人设。加一个之后，所有角色都会按这个设定称呼你。</div>}
+        {personas.map((p) => (
+          <div key={p.id} className="list-item" style={{ alignItems: 'flex-start' }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div><b>{p.name}</b>{p.id === defaultPersonaId ? <span className="tag" style={{ marginLeft: 8 }}>默认</span> : null}</div>
+              {p.pronouns && <div className="field-hint">称呼：{p.pronouns}</div>}
+              {p.description && <div className="field-hint" style={{ marginTop: 4, whiteSpace: 'pre-wrap' }}>{p.description.slice(0, 120)}</div>}
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <button className="btn btn-sm btn-ghost" onClick={() => setPersonaForm({ ...p })}>编辑</button>
+              {p.id !== defaultPersonaId && <button className="btn btn-sm btn-ghost" onClick={() => setDefaultPersona(p)}>设为默认</button>}
+              <button className="btn btn-sm btn-ghost" onClick={() => removePersona(p)}>删除</button>
+            </div>
+          </div>
+        ))}
+        {personaForm ? (
+          <div className="list-item" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label>名字</label>
+              <input className="input" value={personaForm.name || ''} onChange={(e) => setPersonaForm({ ...personaForm, name: e.target.value })} placeholder="角色该怎么称呼你" />
+            </div>
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label>称呼 / 代词（可选）</label>
+              <input className="input" value={personaForm.pronouns || ''} onChange={(e) => setPersonaForm({ ...personaForm, pronouns: e.target.value })} placeholder="例如：先生 / 老板 / 他" />
+            </div>
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label>设定（可选）</label>
+              <textarea className="textarea" style={{ minHeight: 90 }} value={personaForm.description || ''}
+                onChange={(e) => setPersonaForm({ ...personaForm, description: e.target.value })}
+                placeholder="身份、外貌、年龄、职业、和角色的关系…这些会被当作既定事实写进提示词" />
+            </div>
+            <div className="section-head" style={{ justifyContent: 'flex-end', marginBottom: 0 }}>
+              <button className="btn btn-sm btn-ghost" onClick={() => setPersonaForm(null)}>取消</button>
+              <button className="btn btn-sm btn-primary" onClick={savePersona}>保存</button>
+            </div>
+          </div>
+        ) : (
+          <button className="btn btn-sm" style={{ marginBottom: 18 }} onClick={() => setPersonaForm({ name: profile.nickname || '我', description: '', pronouns: '' })}>＋ 新建人设</button>
+        )}
 
         <div className="section-head"><div><div className="section-title">模型设置</div><div className="section-sub">数据均仅保存在本机，不会上传</div></div></div>
 

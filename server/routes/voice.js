@@ -13,6 +13,7 @@ import { splitTextSegments } from '../chat/text.js';
 import { retrieveMemories } from '../memoryEngine.js';
 import { getSetting } from '../db.js';
 import { getAdultStyle } from '../adultStyle.js';
+import { personaOfConversation } from '../db/repositories/personas.js';
 import { getConversation, createConversation, insertMessage, syncConversation, recentMessages } from '../db/repositories/conversations.js';
 
 const router = express.Router();
@@ -186,7 +187,7 @@ async function replyCall(session, userText) {
   ]);
   // 通话以前漏传 userText / adultStyle：同一个角色在文字里露骨、在通话里突然变保守。
   // 也没有「本轮明确同意」覆盖。现在与文字聊天走同一套上下文。
-  const sys = buildSystem(char, memories, lore, session.conv.summary, userText, getAdultStyle(getSetting));
+  const sys = buildSystem(char, memories, lore, session.conv.summary, userText, getAdultStyle(getSetting), personaOfConversation(session.conv.id));
   session.llmMessages.push({ role: 'user', content: userText });
   const messages = [{ role: 'system', content: sys }, ...session.llmMessages.slice(-12)];
   let full = '';

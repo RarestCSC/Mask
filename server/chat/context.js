@@ -82,13 +82,20 @@ function adultSettingsOf(char) {
   } catch { return null; }
 }
 
-export function buildSystem(char, memories, lore, summary, userText = '', adultStyle = null) {
+export function buildSystem(char, memories, lore, summary, userText = '', adultStyle = null, persona = null) {
   // 行为规则放在角色设定之前，确保对话模式优先于导入的角色卡。
   let sys = '';
   if (char.reply_language === 'zh') sys += '【回复语言】请始终使用简体中文回复。即使角色卡原文是英文，也要保留角色设定但用简体中文表达。';
   if (char.reply_language === 'en') sys += '【Reply language】Always reply in English unless the user explicitly asks for another language.';
   sys += `\n【角色身份】以 ${char.name} 的设定参与互动，根据用户输入、场景和角色卡决定回应形式。`;
   sys += `\n【互动边界】保留用户对自身行动的决定权；尊重已有对话历史和场景连续性。`;
+  // 用户人设：以前提示词里完全不知道「我是谁」，角色只能靠对话现猜
+  if (persona && (persona.name || persona.description)) {
+    sys += `\n【你的对话对象】${persona.name || '用户'}（由用户自己设定，属于既定事实）`;
+    if (persona.pronouns) sys += `\n- 称呼/代词：${persona.pronouns}`;
+    if (persona.description) sys += `\n- 关于他/她：${persona.description}`;
+    sys += `\n- 可以直接以对方的名字或这个设定称呼对方，不要反问对方是谁。`;
+  }
 
   // NSFW 开关。minor 标记为未成年时一律不放开，这是硬性护栏，
   // 不受角色卡自身描述或 extensions 影响。

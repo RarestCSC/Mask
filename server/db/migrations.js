@@ -224,6 +224,20 @@ const migrations = [
       `);
     },
   },
+  {
+    // 用户人设（Persona）：提示词里终于知道「我是谁」。
+    // 之前只有全局昵称+头像，且从不进上下文，角色只能靠对话自己猜。
+    version: 12, name: 'personas', run(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS personas (
+          id TEXT PRIMARY KEY, name TEXT, description TEXT, pronouns TEXT,
+          avatar TEXT, is_default INTEGER DEFAULT 0, created_at INTEGER
+        );
+      `);
+      const cols = new Set(db.prepare('PRAGMA table_info(conversations)').all().map((row) => row.name));
+      if (!cols.has('persona_id')) db.exec('ALTER TABLE conversations ADD COLUMN persona_id TEXT');
+    },
+  },
 ];
 
 export function migrate(db) {

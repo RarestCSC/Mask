@@ -9,6 +9,7 @@ import { synthesizeLong, getCharacterVoice, resolveVoiceId } from '../voice.js';
 import { buildSystem, matchLorebook } from './context.js';
 import { getSetting } from '../db.js';
 import { getAdultStyle } from '../adultStyle.js';
+import { personaOfConversation } from '../db/repositories/personas.js';
 import {
   getConversation,
   createConversation,
@@ -394,7 +395,10 @@ export async function streamConversation({ character, conversationId, characterI
     Promise.resolve(matchLorebook(characterId, userText)),
   ]);
   const adultStyle = getAdultStyle(getSetting);
-  let system = buildSystem(character, memories, lore, conversation.summary, userText, adultStyle);
+  // 会话级人设优先，其次全局默认人设
+  let persona = null;
+  try { persona = personaOfConversation(conversation.id); } catch (error) { console.error('读取人设失败', error.message); }
+  let system = buildSystem(character, memories, lore, conversation.summary, userText, adultStyle, persona);
   if (imageCaptions.length) system += `\n\n【用户刚发来图片，内容描述】${imageCaptions.map((caption, i) => `\n图${i + 1}：${caption}`).join('')}\n请结合图片内容自然回应。`;
 
   const historyRows = listMessages(conversation.id)

@@ -76,6 +76,12 @@ export const api = {
   getProfile: () => req('GET', '/api/profile'),
   saveProfile: (data) => req('POST', '/api/profile', data),
 
+  // 用户人设（Persona）
+  listPersonas: () => req('GET', '/api/personas'),
+  createPersona: (data) => req('POST', '/api/personas', data),
+  updatePersona: (id, data) => req('PUT', `/api/personas/${id}`, data),
+  deletePersona: (id) => req('DELETE', `/api/personas/${id}`),
+
   // 角色卡
   importCards: (files) => {
     const fd = new FormData();
