@@ -70,6 +70,18 @@ export default function Settings() {
     } finally { setTestingEmb(false); }
   };
 
+  // 内置表达包：一键填进词库（合并去重），不覆盖用户已经写的内容
+  const loadAdultPreset = async () => {
+    try {
+      const { preset } = await api.adultPreset();
+      const cur = adultStyle.vocabulary || [];
+      const merged = [...new Set([...cur, ...preset])].slice(0, 200);
+      setAdult('vocabulary', merged);
+      setAdult('vocabularyMode', 'prefer');
+      toast(`已载入 ${preset.length} 条表达偏好，记得保存`);
+    } catch (e) { toast(e.message, 'err'); }
+  };
+
   useEffect(() => {
     api.getSettings().then((s) => setCfg((c) => ({
       ...DEF,
@@ -237,6 +249,11 @@ export default function Settings() {
             placeholder={'每行填写一条你希望角色自然使用的表达，例如某个称呼、语气词或句式\n留空则不注入任何词库'}
           />
           <div className="field-hint">仅在上方开关打开、且角色已开启 NSFW 时生效。未成年标记角色永不注入。</div>
+          <div className="section-head" style={{ justifyContent: 'flex-start', gap: 8, marginTop: 8 }}>
+            <button className="btn btn-sm" onClick={loadAdultPreset}>载入内置表达包</button>
+            <button className="btn btn-sm btn-ghost" onClick={() => setAdult('vocabulary', [])}>清空</button>
+            <span className="field-hint">内置包默认不生效，载入后可以随意删改</span>
+          </div>
         </div>
         {adultStyle.vocabulary?.length > 0 && (
           <div className="field"><label>词库使用方式</label>

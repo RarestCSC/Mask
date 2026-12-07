@@ -2,7 +2,7 @@
 import express from 'express';
 import { getSetting, setSetting } from '../db.js';
 import { getModelConfig, getRuntimeConfig } from '../llm.js';
-import { getAdultStyle, normalizeAdultStyle } from '../adultStyle.js';
+import { getAdultStyle, normalizeAdultStyle, VOCAB_PRESET } from '../adultStyle.js';
 
 const router = express.Router();
 const SECRET_FIELDS = ['apiKey', 'embApiKey', 'sfApiKey', 'nsfwImgApiKey'];
@@ -58,6 +58,12 @@ router.post('/', (req, res) => {
   if (Object.hasOwn(incoming, 'adultStyle')) setSetting('adult_style', normalizeAdultStyle(incoming.adultStyle));
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ...publicConfig(merged), adultStyle: getAdultStyle(getSetting) });
+});
+
+// 内置表达包：前端一键载入词库用（默认不生效，载入后才写进设置）
+router.get('/adult-preset', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ preset: VOCAB_PRESET });
 });
 
 // 测试连接：用户填错 baseUrl / key 时，以前只能到聊天页试错。

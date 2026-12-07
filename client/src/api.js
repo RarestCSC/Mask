@@ -63,6 +63,7 @@ export const api = {
   saveSettings: (data) => req('POST', '/api/settings', data),
   testConnection: () => req('POST', '/api/settings/test', {}),
   testEmbedding: () => req('POST', '/api/settings/test-embedding', {}),
+  adultPreset: () => req('GET', '/api/settings/adult-preset'),
 
   // 数据
   dataStats: () => req('GET', '/api/data/stats'),
