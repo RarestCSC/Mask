@@ -81,11 +81,37 @@ export function makeBlankPng() {
   return Buffer.concat([sig, makeChunk('IHDR', ihdr), makeChunk('IDAT', idat), makeChunk('IEND', Buffer.alloc(0))]);
 }
 
+// 移除 PNG 中所有指定 keyword 的文本元数据块（tEXt / zTXt / iTXt）
+export function stripPngChunk(buf, keyword) {
+  if (!isPng(buf)) return buf;
+  const parts = [buf.subarray(0, 8)];
+  let offset = 8;
+  while (offset + 8 <= buf.length) {
+    const length = buf.readUInt32BE(offset);
+    const type = buf.toString('latin1', offset + 4, offset + 8);
+    const total = 12 + length;
+    if (offset + total > buf.length) { parts.push(buf.subarray(offset)); break; }
+    const chunk = buf.subarray(offset, offset + total);
+    let key = null;
+    if (type === 'tEXt' || type === 'zTXt' || type === 'iTXt') {
+      const sep = chunk.indexOf(0, 8);
+      if (sep > 0) key = chunk.toString('latin1', 8, sep);
+    }
+    if (key !== keyword) parts.push(chunk);
+    offset += total;
+    if (type === 'IEND') { if (offset < buf.length) parts.push(buf.subarray(offset)); break; }
+  }
+  return Buffer.concat(parts);
+}
+
 // 在 IEND 前注入一条 tEXt 元数据（覆盖同名旧块），返回新 Buffer
 export function writePngMetadata(buf, keyword, value) {
   if (!isPng(buf)) throw new Error('不是有效的 PNG 文件');
+  // 先清掉同名旧块：否则重复导出会在文件里堆叠多个 chara 块，
+  // 本项目读取时取最后一个，而其他工具可能取第一个，导致导出结果不一致。
+  const base = stripPngChunk(buf, keyword);
   const chunk = makeChunk('tEXt', Buffer.from(keyword + '\0' + value, 'latin1'));
-  // 找到 IEND 位置，从后往前定位：IEND 块 = 4(length)+4(type)+0+4(crc)=12 字节
-  const iendPos = buf.length - 12;
-  return Buffer.concat([buf.subarray(0, iendPos), chunk, buf.subarray(iendPos)]);
+  // IEND 块 = 4(length)+4(type)+0(data)+4(crc) = 12 字节
+  const iendPos = base.length - 12;
+  return Buffer.concat([base.subarray(0, iendPos), chunk, base.subarray(iendPos)]);
 }

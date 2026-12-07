@@ -15,6 +15,7 @@ import lorebook from './routes/lorebook.js';
 import settings from './routes/settings.js';
 import profile from './routes/profile.js';
 import cards from './routes/cards.js';
+import cardAI from './routes/cardAI.js';
 import images from './routes/images.js';
 import voice from './routes/voice.js';
 import { ensureDefaultConfig } from './llm.js';
@@ -100,6 +101,7 @@ app.use('/api/lorebook', lorebook);
 app.use('/api/settings', settings);
 app.use('/api/profile', profile);
 app.use('/api/cards', cards);
+app.use('/api/card-ai', cardAI);
 app.use('/api/images', images);
 app.use('/api/voice', voice);
 

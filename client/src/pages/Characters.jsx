@@ -41,6 +41,7 @@ export default function Characters() {
       <div className="topbar">
         <div className="topbar-title">角色库</div>
         <div className="topbar-spacer" />
+        <button className="btn btn-sm" onClick={() => navigate('/create')}><Icon name="spark" size={15} /> AI 创建</button>
         <button className="btn btn-sm btn-ghost" onClick={() => navigate('/import')}><Icon name="import" size={16} /> 导入 / 粘贴</button>
         <button className="btn btn-icon btn-ghost" onClick={() => navigate('/editor')}><Icon name="plus" size={20} /></button>
       </div>

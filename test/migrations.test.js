@@ -17,7 +17,7 @@ test('旧版数据库保留数据升级，重复执行安全，FTS 随增删更�
   try {
     migrate(db);
     migrate(db);
-    assert.deepEqual(db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((r) => r.version), [1, 2, 3, 4, 5, 6]);
+    assert.deepEqual(db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((r) => r.version), [1, 2, 3, 4, 5, 6, 7, 8]);
     assert.equal(db.prepare('SELECT name FROM characters WHERE id=?').get('a').name, '旧角色');
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM memories_fts WHERE memories_fts MATCH '旧记忆'").get().n, 1);
     db.prepare('INSERT INTO memories(character_id,content,keywords) VALUES(?,?,?)').run('a', '新记忆', '["新记忆"]');

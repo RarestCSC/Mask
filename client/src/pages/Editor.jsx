@@ -40,6 +40,65 @@ export default function Editor() {
   const [backgroundFile, setBackgroundFile] = useState(null);
   const [existingAvatar, setExistingAvatar] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [rawOpen, setRawOpen] = useState(false);
+  const [rawText, setRawText] = useState('');
+  const [rawError, setRawError] = useState('');
+
+  // 打开 Raw JSON：优先取导入时的原始卡片，取不到则用当前表单拼一份 V2
+  const openRaw = async () => {
+    setRawError('');
+    try {
+      const r = id ? await api.characterRaw(id) : null;
+      setRawText(JSON.stringify(r || {
+        spec: 'chara_card_v2', spec_version: '2.0',
+        data: {
+          name: form.name, description: form.description, personality: form.personality,
+          scenario: form.scenario, first_mes: form.first_mes, mes_example: form.mes_example,
+          creator: form.creator, creator_notes: form.creator_notes || '',
+          system_prompt: form.system_prompt, post_history_instructions: form.post_history_instructions,
+          alternate_greetings: form.alternate_greetings, tags: (form.tags || '').split(',').map((s) => s.trim()).filter(Boolean),
+          extensions: { mask: { chat_mode: form.chat_mode, rich_ui: !!form.rich_ui, reply_language: form.reply_language } },
+        },
+      }, null, 2));
+      setRawOpen(true);
+    } catch (e) {
+      toast(e.message, 'err');
+    }
+  };
+
+  // 把 Raw JSON 解析结果合并进可视化表单（未知字段原样保留到 raw_card）
+  const applyRaw = () => {
+    try {
+      const obj = JSON.parse(rawText);
+      const data = obj?.data && typeof obj.data === 'object' ? obj.data : obj;
+      if (!data || typeof data !== 'object') throw new Error('不是有效的角色卡对象');
+      const str = (v) => (Array.isArray(v) ? v.join('\n') : (v == null ? '' : String(v)));
+      setForm((f) => ({
+        ...f,
+        name: data.name || f.name,
+        description: data.description ?? f.description,
+        personality: data.personality ?? f.personality,
+        scenario: data.scenario ?? f.scenario,
+        first_mes: data.first_mes ?? f.first_mes,
+        mes_example: data.mes_example ?? f.mes_example,
+        creator: data.creator ?? f.creator,
+        creator_notes: data.creator_notes ?? f.creator_notes,
+        system_prompt: data.system_prompt ?? f.system_prompt,
+        post_history_instructions: data.post_history_instructions ?? f.post_history_instructions,
+        alternate_greetings: Array.isArray(data.alternate_greetings) ? data.alternate_greetings : f.alternate_greetings,
+        tags: Array.isArray(data.tags) ? data.tags.join(', ') : (typeof data.tags === 'string' ? data.tags : f.tags),
+        chat_mode: data.extensions?.mask?.chat_mode || f.chat_mode,
+        rich_ui: data.extensions?.mask?.rich_ui ?? f.rich_ui,
+        reply_language: data.extensions?.mask?.reply_language || f.reply_language,
+        raw_data: JSON.stringify(obj),   // 保留未知字段，保存时写回 raw_card
+      }));
+      setRawError('');
+      setRawOpen(false);
+      toast('已应用到表单，保存后生效');
+    } catch (e) {
+      setRawError('JSON 解析失败：' + e.message);
+    }
+  };
   const [voices, setVoices] = useState({ preset: [], custom: [] });
   const [expressionName, setExpressionName] = useState('joy');
   const [expressionFile, setExpressionFile] = useState(null);
@@ -154,6 +213,7 @@ export default function Editor() {
     const fd = new FormData();
     Object.entries(form).forEach(([k, v]) => {
       if (k === 'background' && backgroundFile) return;
+      if (k === 'raw_data') { if (v) fd.append('raw_data', v); return; }
       if (k === 'tags') fd.append('tags', v);
       else if (k === 'voice') fd.append('voice', v ? JSON.stringify(v) : '');
       else if (k === 'alternate_greetings' || k === 'expression_images') fd.append(k, JSON.stringify(v || (k === 'expression_images' ? {} : [])));
@@ -293,8 +353,24 @@ export default function Editor() {
 
       <div className="editor-actions">
         <button className="btn btn-primary" onClick={save} disabled={saving}>{saving ? '保存中…' : '保存'}</button>
+        <button className="btn" onClick={openRaw}>Raw JSON</button>
         <button className="btn" onClick={goBack}>取消</button>
       </div>
+
+      {rawOpen && (
+        <Modal title="Raw JSON（原始角色卡）" onClose={() => setRawOpen(false)}>
+          <div className="field-hint" style={{ marginBottom: 8 }}>
+            直接编辑完整角色卡数据。保存后会写回原始卡片，可用于修改 Mask 暂不认识的字段。
+          </div>
+          <textarea className="textarea" style={{ minHeight: 320, fontFamily: 'ui-monospace, monospace', fontSize: 12 }}
+            value={rawText} onChange={(e) => setRawText(e.target.value)} spellCheck={false} />
+          {rawError && <div className="field-hint" style={{ color: 'var(--danger)', marginTop: 6 }}>{rawError}</div>}
+          <div className="section-head" style={{ marginTop: 10, justifyContent: 'flex-end' }}>
+            <button className="btn btn-ghost" onClick={() => setRawOpen(false)}>取消</button>
+            <button className="btn btn-primary" onClick={applyRaw}><Icon name="spark" size={14} /> 应用到表单</button>
+          </div>
+        </Modal>
+      )}
 
       {voiceModal && (
         <Modal

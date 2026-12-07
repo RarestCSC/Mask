@@ -13,6 +13,7 @@ import Memory from './pages/Memory.jsx';
 import Lorebook from './pages/Lorebook.jsx';
 import Import from './pages/Import.jsx';
 import Settings from './pages/Settings.jsx';
+import CardAI from './pages/CardAI.jsx';
 
 const ThemeCtx = createContext({ theme: 'light', toggle: () => {} });
 export const useTheme = () => useContext(ThemeCtx);
@@ -105,6 +106,7 @@ export default function App() {
               <Route path="/character/:id/memory" element={<Memory />} />
               <Route path="/character/:id/lore" element={<Lorebook />} />
               <Route path="/import" element={<Import />} />
+              <Route path="/create" element={<CardAI />} />
               <Route path="/settings" element={<Settings />} />
             </Routes>
           </main>

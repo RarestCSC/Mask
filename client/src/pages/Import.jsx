@@ -23,7 +23,10 @@ export default function Import() {
   const fileRef = useRef();
 
   const loadChars = () => api.listCharacters().then(setChars).catch(() => {});
-  useEffect(loadChars, []);
+  // 必须用花括号包一层：loadChars 返回的是 Promise，而 useEffect 会把返回值
+  // 当作清理函数，组件卸载时 React 会调用它 → "destroy is not a function"，
+  // 进而被 ErrorBoundary 捕获成整页报错。
+  useEffect(() => { loadChars(); }, []);
 
   const onFiles = (list) => setFiles([...list]);
   const submit = async () => {
@@ -33,8 +36,21 @@ export default function Import() {
       const r = await api.importCards(files);
       setResult(r);
       toast(`成功导入 ${r.created.length} 个角色`);
+      if (r.needAI?.length) toast(`${r.needAI.length} 个文件需要 AI 整理`, 'err');
       loadChars();
       setFiles([]);
+    } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); }
+  };
+  // 无法自动识别的文本 → 交给 AI 整理（规格要求：不直接报错）
+  const organizeWithAI = async (item) => {
+    setBusy(true);
+    try {
+      const r = await api.aiExtract(item.text, `请把这个文件整理成角色卡。原文件名：${item.file}`);
+      const saved = await api.aiInstant(r.raw);
+      toast(`已用 AI 整理并导入「${saved.name}」`);
+      loadChars();
+      setResult((cur) => cur ? { ...cur, needAI: cur.needAI.filter((x) => x.file !== item.file) } : cur);
+      navigate(`/chat/${saved.id}`);
     } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); }
   };
   const recognizePasted = () => {
@@ -72,8 +88,8 @@ export default function Import() {
       >
         <div style={{ fontSize: 38, marginBottom: 10 }}>🗂️</div>
         <div style={{ fontWeight: 600, marginBottom: 6 }}>拖入角色卡，或点击选择</div>
-        <div className="field-hint">支持一次选择多个 PNG / JSON 文件</div>
-        <input ref={fileRef} type="file" accept=".png,.json,image/png,application/json" multiple hidden onChange={(e) => onFiles(e.target.files)} />
+        <div className="field-hint">支持 PNG / JSON / YAML / Markdown / TXT，可一次选择多个</div>
+        <input ref={fileRef} type="file" multiple hidden onChange={(e) => onFiles(e.target.files)} />
         <button className="btn btn-primary" style={{ marginTop: 14 }} onClick={() => fileRef.current?.click()}><Icon name="import" size={15} /> 选择文件</button>
       </div>
 
@@ -88,7 +104,26 @@ export default function Import() {
       {result && (
         <div style={{ marginTop: 18 }}>
           {result.created.length > 0 && <div className="field-hint">已导入：{result.created.map((c) => c.name).join('、')}</div>}
-          {result.errors.length > 0 && <div className="field-hint" style={{ color: 'var(--danger)' }}>{result.errors.length} 个文件失败（{result.errors.map((e) => e.file).join('、')}）</div>}
+          {result.errors?.length > 0 && <div className="field-hint" style={{ color: 'var(--danger)' }}>{result.errors.length} 个文件失败（{result.errors.map((e) => e.file).join('、')}）</div>}
+          {result.needAI?.length > 0 && (
+            <div className="paste-card-box" style={{ marginTop: 12 }}>
+              <div className="section-title" style={{ fontSize: 16 }}>这些文件没能自动识别</div>
+              <div className="field-hint" style={{ marginTop: 4 }}>
+                可以让 AI 读取内容并整理成角色卡，不会丢失原文。
+              </div>
+              {result.needAI.map((item) => (
+                <div key={item.file} className="list-item" style={{ marginTop: 10 }}>
+                  <div style={{ flex: 1 }}>
+                    <b>{item.file}</b>
+                    <div className="field-hint">{item.reason} · {item.size} 字符</div>
+                  </div>
+                  <button className="btn btn-sm" disabled={busy} onClick={() => organizeWithAI(item)}>
+                    <Icon name="spark" size={14} /> 让 AI 整理
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -100,6 +135,8 @@ export default function Import() {
             <div style={{ flex: 1 }}><b>{c.name}</b><div className="field-hint">{c.tags?.join(' · ') || '无标签'}</div></div>
             <button className="btn btn-sm" onClick={() => download(api.exportJsonUrl(c.id))}><Icon name="download" size={14} /> JSON</button>
             <button className="btn btn-sm" onClick={() => download(api.exportPngUrl(c.id))}><Icon name="download" size={14} /> PNG</button>
+            <button className="btn btn-sm btn-ghost" onClick={() => download(api.exportMdUrl(c.id))}>MD</button>
+            <button className="btn btn-sm btn-ghost" onClick={() => download(api.exportTxtUrl(c.id))}>TXT</button>
           </div>
         ))
       )}

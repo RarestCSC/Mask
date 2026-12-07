@@ -47,6 +47,17 @@ function devOriginAllowed(origin) {
   return Object.values(os.networkInterfaces()).flat().some((address) => address?.address === origin.hostname);
 }
 
+// Electron/浏览器可能用 localhost 访问，而请求 Host 是 127.0.0.1（或反过来）。
+// 这两个地址都只代表本机，且必须协议和端口完全一致，不能因此放宽到局域网来源。
+function sameLoopbackOrigin(origin, req) {
+  const localNames = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+  const host = String(req.headers.host || '').split(':')[0];
+  return origin.protocol === `${req.protocol}:`
+    && origin.port === String(req.socket.localPort || (req.protocol === 'https' ? 443 : 80))
+    && localNames.has(origin.hostname)
+    && localNames.has(host);
+}
+
 function allowedHost(host) {
   if (!host) return false;
   const name = host.split(':')[0];
@@ -57,6 +68,24 @@ function allowedHost(host) {
 export function accessMiddleware(req, res, next) {
   // 阻止恶意域名解析到本机服务后通过同源策略读取数据（DNS rebinding）。
   if (!allowedHost(req.headers.host)) return res.status(403).json({ error: '访问地址无效' });
+
+  // 配对诊断：不泄露 token，只报告这台设备当前处于什么状态。
+  // 用于排查「某台设备能连上但一直提示未配对」。
+  if (req.path === '/api/pair-status') {
+    const paired = hasCookie(req.headers.cookie);
+    const raw = String(req.headers.cookie || '').split(';').map((p) => p.trim()).find((p) => p.startsWith(`${COOKIE_NAME}=`));
+    return res.json({
+      paired,
+      cookiePresent: !!raw,
+      host: req.headers.host,
+      remote: req.socket.remoteAddress,
+      local: isLocal(req.socket.remoteAddress),
+      ua: String(req.headers['user-agent'] || '').slice(0, 120),
+      hint: paired
+        ? '已配对。若仍提示未配对，请确认访问的是同一地址（换 IP 或换协议会重新变成未配对）。'
+        : '未配对：必须用 Safari 打开完整的 /pair?token=... 链接。微信/QQ/邮件等内置浏览器不会保存 Cookie；若已在 Safari 打开过，检查「设置 → Safari → 高级 → 阻止所有 Cookie」是否关闭。',
+    });
+  }
   if (req.path === '/pair') {
     if (!sameToken(req.query.token)) return res.status(403).json({ error: '配对链接无效' });
     res.setHeader('Set-Cookie', `${COOKIE_NAME}=${accessToken}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${req.secure ? '; Secure' : ''}`);
@@ -77,7 +106,7 @@ export function accessMiddleware(req, res, next) {
     try {
       const origin = new URL(req.headers.origin);
       const expected = `${req.protocol}://${req.headers.host}`;
-      if (origin.origin !== expected && !devOriginAllowed(origin)) {
+      if (origin.origin !== expected && !sameLoopbackOrigin(origin, req) && !devOriginAllowed(origin)) {
         return res.status(403).json({ error: '不允许跨站修改' });
       }
     } catch {

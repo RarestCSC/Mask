@@ -11,6 +11,10 @@ test('配对、设置脱敏和角色数据隔离', async () => {
   process.env.MASK_ACCESS_TOKEN = 'integration-test-token';
   process.env.FRONTEND_DEV = '1';
   process.env.ELECTRON_NO_LISTEN = '1';
+  // 本用例断言「空数据库 + 无凭据」时的脱敏行为，必须屏蔽宿主机环境里可能存在的
+  // 凭据环境变量，否则 CI/开发机上恰好配了 Key 时 configuredKeys 会变成 true 而误报失败。
+  process.env.DEEPSEEK_API_KEY = '';
+  process.env.SILICONFLOW_API_KEY = '';
   const [{ default: app }, { default: db }, { matchLorebook }, { retrieveMemories }] = await Promise.all([
     import('../server/index.js'), import('../server/db.js'), import('../server/chat/context.js'), import('../server/memoryEngine.js'),
   ]);

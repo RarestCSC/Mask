@@ -1,9 +1,9 @@
 // Embedding 适配层：OpenAI 兼容 + Gemini
 import { getSetting } from './db.js';
-import { getModelConfig } from './llm.js';
+import { getRuntimeConfig } from './llm.js';
 
 export async function getEmbedding(text) {
-  const cfg = getModelConfig();
+  const cfg = getRuntimeConfig();
   const embProvider = cfg.embProvider || cfg.provider;
   const base = (cfg.embBaseUrl || cfg.baseUrl || '').replace(/\/$/, '');
   const key = cfg.embApiKey || cfg.apiKey;

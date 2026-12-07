@@ -68,9 +68,12 @@ function genServerCert() {
 
   run(['genrsa', '-out', key, '2048']);
   run(['req', '-new', '-key', key, '-out', csr, '-subj', '/CN=localhost']);
-  // 从 stdin 读 SAN 扩展配置（LibreSSL 的 -extfile /dev/stdin 已实测可用）
-  run(['x509', '-req', '-in', csr, '-CA', caCrt, '-CAkey', caKey, '-CAcreateserial', '-out', crt, '-days', '825', '-sha256', '-extfile', '/dev/stdin'], { input: `subjectAltName=${san}\n` });
-  for (const f of [csr, srl]) { try { fs.unlinkSync(f); } catch { /* 忽略 */ } }
+  // SAN 扩展写入临时文件再交给 -extfile：读 /dev/stdin 依赖父进程 stdin，
+  // stdin 关闭时会直接报错，为 /dev/null 时还会静默签出不含 SAN 的证书。
+  const ext = path.join(CERTS_DIR, 'server.ext');
+  fs.writeFileSync(ext, `subjectAltName=${san}\n`);
+  run(['x509', '-req', '-in', csr, '-CA', caCrt, '-CAkey', caKey, '-CAcreateserial', '-out', crt, '-days', '825', '-sha256', '-extfile', ext]);
+  for (const f of [csr, srl, ext]) { try { fs.unlinkSync(f); } catch { /* 忽略 */ } }
 }
 
 // 判断现有服务器证书是否已覆盖当前所有局域网 IP

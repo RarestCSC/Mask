@@ -6,7 +6,7 @@ import useUserProfile from '../hooks/useUserProfile.js';
 import Avatar from '../components/Avatar.jsx';
 import Icon from '../components/Icons.jsx';
 
-const DEF = { provider: 'openai', baseUrl: 'https://api.deepseek.com/v1', apiKey: '', model: 'deepseek-chat', temperature: 0.9, maxTokens: 2048, embProvider: 'openai', embBaseUrl: '', embApiKey: '', embModel: 'text-embedding-3-small', sfApiKey: '', ttsModel: 'FunAudioLLM/CosyVoice2-0.5B', ttsVoice: 'alex', asrModel: 'FunAudioLLM/SenseVoiceSmall', visionModel: 'Qwen/Qwen3-VL-8B-Instruct', imgModel: 'Qwen/Qwen-Image', nsfwImgApiKey: '', nsfwImgModel: 'nsfw', allowNsfwGen: false, configuredKeys: {} };
+const DEF = { provider: 'openai', baseUrl: 'https://api.deepseek.com/v1', apiKey: '', model: 'deepseek-chat', temperature: 0.9, maxTokens: 2048, embProvider: 'openai', embBaseUrl: '', embApiKey: '', embModel: 'text-embedding-3-small', sfApiKey: '', ttsModel: 'FunAudioLLM/CosyVoice2-0.5B', ttsVoice: 'alex', asrModel: 'FunAudioLLM/SenseVoiceSmall', visionModel: 'Qwen/Qwen3-VL-8B-Instruct', imgModel: 'Qwen/Qwen-Image', nsfwImgApiKey: '', nsfwImgModel: 'nsfw', allowNsfwGen: false, adultStyle: { enabled: true, intensity: 'explicit', address: '', vocabulary: [], vocabularyMode: 'prefer', instructions: '' }, configuredKeys: {} };
 
 function fileToPngDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -34,7 +34,13 @@ export default function Settings() {
   const [saving, setSaving] = useState(false);
   const fileRef = useRef();
 
-  useEffect(() => { api.getSettings().then((s) => setCfg({ ...DEF, ...s })).catch(() => {}); }, []);
+  useEffect(() => {
+    api.getSettings().then((s) => setCfg((c) => ({
+      ...DEF,
+      ...s,
+      adultStyle: { ...DEF.adultStyle, ...(c.adultStyle || {}), ...(s.adultStyle || {}) },
+    }))).catch(() => {});
+  }, []);
 
   const set = (k, v) => setCfg((c) => ({ ...c, [k]: v }));
   const onProvider = (p) => setCfg((c) => ({ ...c, provider: p, baseUrl: c.baseUrl || (p === 'gemini' ? 'https://generativelanguage.googleapis.com/v1beta' : 'https://api.deepseek.com/v1') }));
@@ -42,11 +48,23 @@ export default function Settings() {
   const save = async () => {
     if (!cfg.apiKey && !cfg.configuredKeys.apiKey) { toast('请填写 API Key', 'err'); return; }
     setSaving(true);
-    try { const saved = await api.saveSettings(cfg); setCfg({ ...DEF, ...saved }); toast('设置已保存'); }
+    try {
+      const saved = await api.saveSettings(cfg);
+      // 成人风格要深合并：DEF.adultStyle 是完整对象，浅合并会被默认值整体覆盖，
+      // 导致用户刚填的词库/称呼在保存后从表单里消失（实际曾存库成功但界面显示为空）。
+      setCfg((c) => ({
+        ...DEF,
+        ...saved,
+        adultStyle: { ...DEF.adultStyle, ...(c.adultStyle || {}), ...(saved.adultStyle || {}) },
+      }));
+      toast('设置已保存');
+    }
     catch (e) { toast(e.message, 'err'); } finally { setSaving(false); }
   };
 
   const embReady = cfg.embApiKey || cfg.configuredKeys.embApiKey || (cfg.embProvider === 'same' && (cfg.apiKey || cfg.configuredKeys.apiKey));
+  const adultStyle = cfg.adultStyle || DEF.adultStyle;
+  const setAdult = (key, value) => setCfg((c) => ({ ...c, adultStyle: { ...(c.adultStyle || DEF.adultStyle), [key]: value } }));
   return (
     <div className="chat-shell">
       <div className="topbar">
@@ -133,6 +151,44 @@ export default function Settings() {
         <div className="field" style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <input id="allowNsfwGen" type="checkbox" checked={!!cfg.allowNsfwGen} onChange={(e) => set('allowNsfwGen', e.target.checked)} />
           <label htmlFor="allowNsfwGen" style={{ marginBottom: 0 }}>开启 NSFW 生图（仅对成年角色生效）</label>
+        </div>
+
+        <div className="section-title" style={{ fontSize: 19, marginTop: 26, marginBottom: 12 }}>全局 NSFW 风格库</div>
+        <div className="field-hint" style={{ lineHeight: 1.6, marginBottom: 10 }}>
+          对所有已开启 NSFW 且标记为成年的角色生效。角色卡仍然负责人物设定和明确禁区；这里统一控制成人表达风格，避免每张卡重复填写。
+        </div>
+        <div className="field" style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <input id="adultStyleEnabled" type="checkbox" checked={adultStyle.enabled !== false} onChange={(e) => setAdult('enabled', e.target.checked)} />
+          <label htmlFor="adultStyleEnabled" style={{ marginBottom: 0 }}>启用全局成人风格库</label>
+        </div>
+        <div className="field"><label>成人强度</label>
+          <select className="select" value={adultStyle.intensity || 'explicit'} onChange={(e) => setAdult('intensity', e.target.value)}>
+            <option value="suggestive">暧昧暗示</option>
+            <option value="explicit">露骨成人</option>
+            <option value="max">高欲望 / 强沉浸</option>
+          </select>
+        </div>
+        <div className="field"><label>全局称呼（可选）</label><input className="input" value={adultStyle.address || ''} onChange={(e) => setAdult('address', e.target.value)} placeholder="例如：爸爸（留空则遵循角色卡）" /></div>
+        <div className="field"><label>表达偏好词库（每行一条，可留空）</label>
+          <textarea
+            className="textarea"
+            rows={7}
+            value={(adultStyle.vocabulary || []).join('\n')}
+            onChange={(e) => setAdult('vocabulary', e.target.value.split('\n').map((x) => x.trim()).filter(Boolean))}
+            placeholder={'每行填写一条你希望角色自然使用的表达，例如某个称呼、语气词或句式\n留空则不注入任何词库'}
+          />
+          <div className="field-hint">仅在上方开关打开、且角色已开启 NSFW 时生效。未成年标记角色永不注入。</div>
+        </div>
+        {adultStyle.vocabulary?.length > 0 && (
+          <div className="field"><label>词库使用方式</label>
+            <select className="select" value={adultStyle.vocabularyMode || 'prefer'} onChange={(e) => setAdult('vocabularyMode', e.target.value)}>
+              <option value="prefer">偏好：按语境自然选用</option>
+              <option value="require">要求：主动使用其中若干条</option>
+            </select>
+          </div>
+        )}
+        <div className="field"><label>全局成人行为指令</label>
+          <textarea className="textarea" rows={5} value={adultStyle.instructions || ''} onChange={(e) => setAdult('instructions', e.target.value)} placeholder="明确同意后如何推进、语气、主动程度、边界等" />
         </div>
 
         <button className="btn btn-primary" onClick={save} disabled={saving}>{saving ? '保存中…' : <><Icon name="check" size={15} /> 保存设置</>}</button>

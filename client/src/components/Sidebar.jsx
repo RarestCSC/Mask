@@ -85,6 +85,7 @@ export default function Sidebar() {
         </div>
         <div className="topbar-spacer" />
         <button className="btn btn-icon btn-ghost no-drag" title="新建角色" onClick={() => navigate('/editor')}><Icon name="plus" size={18} /></button>
+        <button className="btn btn-icon btn-ghost no-drag" title="AI 创建角色" onClick={() => navigate('/create')}><Icon name="spark" size={18} /></button>
         <button className="btn btn-icon btn-ghost no-drag" title="导入" onClick={() => navigate('/import')}><Icon name="import" size={18} /></button>
         <button className="btn btn-icon btn-ghost no-drag" title="设置" onClick={() => navigate('/settings')}><Icon name="settings" size={18} /></button>
       </div>

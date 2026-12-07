@@ -88,6 +88,8 @@ export default function Chat() {
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
   const [switchOpen, setSwitchOpen] = useState(false);
+  const [sessionOpen, setSessionOpen] = useState(false);
+  const [renaming, setRenaming] = useState(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [allChars, setAllChars] = useState([]);
   const [lightbox, setLightbox] = useState(null);
@@ -421,6 +423,51 @@ export default function Chat() {
 
       {lightbox && <ImageLightbox src={lightbox} onClose={() => setLightbox(null)} />}
 
+      {sessionOpen && (
+        <Modal title="会话管理" onClose={() => { setSessionOpen(false); setRenaming(null); }}>
+          <div className="field-hint" style={{ marginBottom: 10 }}>
+            一个角色可以有多个互不干扰的会话。
+          </div>
+          <button className="btn btn-primary" style={{ width: '100%', marginBottom: 12 }}
+            onClick={() => { setSessionOpen(false); openConv(null); }}>
+            ＋ 新建会话
+          </button>
+          {conversations.length === 0 && <div className="field-hint">还没有会话</div>}
+          {conversations.map((c, i) => (
+            <div key={c.id} className="list-item" style={{ marginBottom: 6 }}>
+              {renaming === c.id ? (
+                <>
+                  <input className="input" autoFocus defaultValue={c.title}
+                    onKeyDown={async (e) => {
+                      if (e.key !== 'Enter') return;
+                      const t = e.target.value.trim();
+                      if (t) { await api.renameConversation(c.id, t); loadConvs(); }
+                      setRenaming(null);
+                    }} />
+                  <button className="btn btn-sm" onClick={() => setRenaming(null)}>取消</button>
+                </>
+              ) : (
+                <>
+                  <div style={{ flex: 1, minWidth: 0, cursor: 'pointer' }}
+                    onClick={() => { openConv(c.id); setSessionOpen(false); }}>
+                    <b>{c.title || `对话 ${conversations.length - i}`}</b>
+                    <div className="field-hint">{c.message_count || 0} 条消息{c.summary ? ' · 已总结' : ''}</div>
+                  </div>
+                  <button className="btn btn-sm btn-ghost" title="重命名" onClick={() => setRenaming(c.id)}>改名</button>
+                  <button className="btn btn-sm btn-ghost" title="删除"
+                    onClick={async () => {
+                      if (!confirm(`删除会话「${c.title || '未命名'}」？该会话的消息会一并删除。`)) return;
+                      await api.deleteConversation(c.id);
+                      if (convId === c.id) openConv(null);
+                      loadConvs();
+                    }}>删除</button>
+                </>
+              )}
+            </div>
+          ))}
+        </Modal>
+      )}
+
       {switchOpen && (
         <Modal title="切换角色" onClose={() => setSwitchOpen(false)}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(130px,1fr))', gap: 10 }}>
@@ -446,6 +493,9 @@ export default function Chat() {
                 </select>
               </div>
             )}
+            <button className="btn btn-ghost" style={{ justifyContent: 'flex-start', gap: 10 }} onClick={() => { setSessionOpen(true); setMenuOpen(false); }}>
+              <Icon name="chat" size={18} /> 会话管理
+            </button>
             <button className="btn btn-ghost" style={{ justifyContent: 'flex-start', gap: 10 }} onClick={() => { setSwitchOpen(true); setMenuOpen(false); }}>
               <Icon name="spark" size={18} /> 切换角色
             </button>

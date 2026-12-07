@@ -76,7 +76,13 @@ function upsert(body, id, files = {}) {
     post_history_instructions: body.post_history_instructions || '',
     alternate_greetings: typeof body.alternate_greetings === 'string' ? body.alternate_greetings : JSON.stringify(body.alternate_greetings || []),
     expression_images: typeof body.expression_images === 'string' ? body.expression_images : JSON.stringify(body.expression_images || {}),
+    creator_notes: body.creator_notes || '',
+    // Raw JSON 编辑器回传的完整原始卡片，未知字段靠它保住
+    raw_card: body.raw_data || body.raw_card || null,
+    adult: body.adult || null,
   };
+  // raw_data 若为空字符串表示「清空」，与「未提供」区分开
+  if (body.raw_data === '' ) base.raw_card = null;
   return saveCharacter(base, id);
 }
 

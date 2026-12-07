@@ -2,7 +2,7 @@
 import express from 'express';
 import { getCharacter } from '../db/repositories/characters.js';
 import {
-  listConversations, getConversation, createConversation, deleteConversation,
+  listConversations, getConversation, createConversation, deleteConversation, renameConversation,
   clearConversations, listMessages, deleteMessage,
 } from '../db/repositories/conversations.js';
 import { streamConversation } from '../chat/service.js';
@@ -16,6 +16,14 @@ router.post('/', (req, res) => {
   if (!character_id) return res.status(400).json({ error: '缺少 character_id' });
   if (!getCharacter(character_id)) return res.status(404).json({ error: '角色不存在' });
   res.status(201).json(createConversation(character_id, title || '新对话'));
+});
+
+// 重命名会话（Session 管理）
+router.patch('/:id', (req, res) => {
+  const title = req.body?.title;
+  if (typeof title !== 'string' || !title.trim()) return res.status(400).json({ error: '标题无效' });
+  if (!renameConversation(req.params.id, title.trim())) return res.status(404).json({ error: '会话不存在' });
+  res.json({ ok: true });
 });
 
 router.get('/:id/messages', (req, res) => {

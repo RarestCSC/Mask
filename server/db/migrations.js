@@ -135,6 +135,25 @@ const migrations = [
       if (!columns.has('expression_images')) db.exec('ALTER TABLE characters ADD COLUMN expression_images TEXT');
     },
   },
+  {
+    // 原始角色卡留存：raw_card 存放导入时的完整原始 JSON。
+    // 用途：未知字段往返（导出不被 Mask 丢弃）、AI 增量修改的基线、Raw JSON 编辑器。
+    version: 7, name: 'character-raw-card', run(db) {
+      const columns = new Set(db.prepare('PRAGMA table_info(characters)').all().map((row) => row.name));
+      const fields = { raw_card: 'TEXT', creator_notes: 'TEXT' };
+      for (const [field, definition] of Object.entries(fields)) {
+        if (!columns.has(field)) db.exec(`ALTER TABLE characters ADD COLUMN ${field} ${definition}`);
+      }
+    },
+  },
+  {
+    // 成人向设定：来自卡片的 adult / extensions.adult / extensions.sexual_content。
+    // 单独存一列，使其可编辑、能注入提示词，而不是只躺在 rawData 里不生效。
+    version: 8, name: 'character-adult', run(db) {
+      const columns = new Set(db.prepare('PRAGMA table_info(characters)').all().map((row) => row.name));
+      if (!columns.has('adult')) db.exec('ALTER TABLE characters ADD COLUMN adult TEXT');
+    },
+  },
 ];
 
 export function migrate(db) {

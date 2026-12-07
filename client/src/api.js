@@ -33,7 +33,8 @@ export const api = {
 
   // 会话
   listConversations: (characterId) => req('GET', `/api/conversations?characterId=${characterId}`),
-  createConversation: (characterId) => req('POST', '/api/conversations', { character_id: characterId }),
+  createConversation: (characterId, title) => req('POST', '/api/conversations', { character_id: characterId, title }),
+  renameConversation: (id, title) => req('PATCH', `/api/conversations/${id}`, { title }),
   getMessages: (convId) => req('GET', `/api/conversations/${convId}/messages`),
   deleteMessage: (convId, msgId) => req('DELETE', `/api/conversations/${convId}/messages/${msgId}`),
   deleteConversation: (id) => req('DELETE', `/api/conversations/${id}`),
@@ -68,6 +69,17 @@ export const api = {
   },
   exportJsonUrl: (id) => `${base}/api/cards/${id}/export/json`,
   exportPngUrl: (id) => `${base}/api/cards/${id}/export/png`,
+  exportMdUrl: (id) => `${base}/api/cards/${id}/export/md`,
+  exportTxtUrl: (id) => `${base}/api/cards/${id}/export/txt`,
+  exportRawUrl: (id) => `${base}/api/cards/${id}/export/raw`,
+  characterRaw: (id) => req('GET', `/api/cards/${id}/export/raw`),
+
+  // AI 角色卡：生成 / 增量修改 / 扩写 / 文本提取 / 一键导入并开始
+  aiGenerate: (description, complexity) => req('POST', '/api/card-ai/generate', { description, complexity }),
+  aiModify: (payload) => req('POST', '/api/card-ai/modify', payload),
+  aiExpand: (payload) => req('POST', '/api/card-ai/expand', payload),
+  aiExtract: (text, hint) => req('POST', '/api/card-ai/extract', { text, hint }),
+  aiInstant: (raw) => req('POST', '/api/card-ai/instant', { raw }),
 
   // 图片
   uploadImage: (file) => {

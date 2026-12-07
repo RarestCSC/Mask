@@ -7,6 +7,8 @@ import { IMAGES_DIR, AUDIO_DIR } from '../config.js';
 import { describeImage } from '../media.js';
 import { synthesize, getCharacterVoice, resolveVoiceId } from '../voice.js';
 import { buildSystem, matchLorebook } from './context.js';
+import { getSetting } from '../db.js';
+import { getAdultStyle } from '../adultStyle.js';
 import {
   getConversation,
   createConversation,
@@ -152,7 +154,7 @@ export async function streamConversation({ character, conversationId, characterI
     retrieveMemories(characterId, userText, { limit: 8 }),
     Promise.resolve(matchLorebook(characterId, userText)),
   ]);
-  let system = buildSystem(character, memories, lore, conversation.summary);
+  let system = buildSystem(character, memories, lore, conversation.summary, userText, getAdultStyle(getSetting));
   if (imageCaptions.length) system += `\n\n【用户刚发来图片，内容描述】${imageCaptions.map((caption, i) => `\n图${i + 1}：${caption}`).join('')}\n请结合图片内容自然回应。`;
   const history = listMessages(conversation.id)
     .filter((m) => m.role !== 'system' && !regeneration.oldReplyIds.includes(m.id))

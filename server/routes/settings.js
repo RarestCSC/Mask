@@ -1,7 +1,8 @@
 // 设置 API（模型配置）
 import express from 'express';
-import { setSetting } from '../db.js';
-import { getModelConfig } from '../llm.js';
+import { getSetting, setSetting } from '../db.js';
+import { getModelConfig, getRuntimeConfig } from '../llm.js';
+import { getAdultStyle, normalizeAdultStyle } from '../adultStyle.js';
 
 const router = express.Router();
 const SECRET_FIELDS = ['apiKey', 'embApiKey', 'sfApiKey', 'nsfwImgApiKey'];
@@ -26,11 +27,15 @@ function publicConfig(config) {
 
 router.get('/', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  res.json(publicConfig(getModelConfig()));
+  // 用运行时配置读取，让 configuredKeys 反映环境变量注入的凭据；
+  // publicConfig 已对密钥字段脱敏，不会回显真实值。
+  res.json({ ...publicConfig(getRuntimeConfig()), adultStyle: getAdultStyle(getSetting) });
 });
 
 router.post('/', (req, res) => {
   const incoming = req.body || {};
+  // 这里必须用 getModelConfig（仅数据库）而非 getRuntimeConfig，
+  // 否则环境变量里的密钥会被一起写进 mask.db。
   const cur = getModelConfig();
   const merged = { ...cur };
   for (const field of CONFIG_FIELDS) {
@@ -50,8 +55,9 @@ router.post('/', (req, res) => {
     ? 'https://generativelanguage.googleapis.com/v1beta'
     : 'https://api.openai.com/v1';
   setSetting('model_config', merged);
+  if (Object.hasOwn(incoming, 'adultStyle')) setSetting('adult_style', normalizeAdultStyle(incoming.adultStyle));
   res.setHeader('Cache-Control', 'no-store');
-  res.json(publicConfig(merged));
+  res.json({ ...publicConfig(merged), adultStyle: getAdultStyle(getSetting) });
 });
 
 export default router;

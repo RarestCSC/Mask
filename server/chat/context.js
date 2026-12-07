@@ -1,9 +1,21 @@
 import { getCharacter } from '../db/repositories/characters.js';
 import { activeLore } from '../db/repositories/lorebook.js';
+import { normalizeAdult } from '../card.js';
+import { buildAdultStylePrompt, normalizeAdultStyle } from '../adultStyle.js';
 
 export function getChar(id) {
   const r = getCharacter(id);
   return r ? { ...r, tags: JSON.parse(r.tags || '[]') } : null;
+}
+
+// 关键词匹配：除整词外，还尝试关键词前缀。
+// 卡片作者常把触发词写成「苏眠的画」这类复合词，用户只说「苏眠」时整词匹配会漏触发。
+function keyMatches(source, key) {
+  if (!key) return false;
+  if (source.includes(key)) return true;
+  if (key.length >= 3 && source.includes(key.slice(0, 3))) return true;
+  if (key.length >= 4 && source.includes(key.slice(0, 2))) return true;
+  return false;
 }
 
 export function matchLorebook(characterId, text) {
@@ -12,7 +24,7 @@ export function matchLorebook(characterId, text) {
   for (const entry of entries) {
     const source = entry.case_sensitive ? (text || '') : (text || '').toLowerCase();
     const keys = JSON.parse(entry.keys || '[]');
-    if (keys.some((key) => typeof key === 'string' && key.length > 0 && source.includes(entry.case_sensitive ? key : key.toLowerCase()))) {
+    if (keys.some((key) => typeof key === 'string' && key.length > 0 && keyMatches(source, entry.case_sensitive ? key : key.toLowerCase()))) {
       hits.push(entry);
     }
   }
@@ -20,22 +32,70 @@ export function matchLorebook(characterId, text) {
   return hits.map((entry) => entry.content);
 }
 
-export function buildSystem(char, memories, lore, summary) {
+// 用户在当前轮明确表示同意成人推进时，避免角色卡里的“加钟三次/继续铺垫”
+// 把已经明确的同意拖成重复询问。只覆盖节奏门槛，不覆盖未成年、拒绝、伤害或第三方边界。
+function hasDirectAdultConsent(text = '') {
+  return /明确同意|同意(?:露骨|继续|亲密|成人)|允许(?:露骨|继续|亲密|成人)|可以(?:露骨|继续|开始)|直接开始|不要(?:再)?铺垫|不要(?:再)?拖(?:了|延)|进入成人剧情|进入露骨剧情|继续露骨/i.test(text);
+}
+
+// 解析角色卡里的成人向设定。导入时已单独存进 characters.adult 列；
+// 对旧卡片（只有 raw_card）再从原始 JSON 里兜底取一次。
+function adultSettingsOf(char) {
+  if (!char) return null;
+  if (char.adult) {
+    const v = typeof char.adult === 'string' ? (() => { try { return JSON.parse(char.adult); } catch { return String(char.adult); } })() : char.adult;
+    if (typeof v === 'string') return { text: v };
+    if (v && v.text) return v;
+    return normalizeAdult({ adult: v }, {});
+  }
+  if (!char.raw_card) return null;
+  try {
+    const parsed = typeof char.raw_card === 'string' ? JSON.parse(char.raw_card) : char.raw_card;
+    const data = parsed?.data && typeof parsed.data === 'object' ? parsed.data : parsed;
+    if (!data) return null;
+    return normalizeAdult(data, data.extensions || {});
+  } catch { return null; }
+}
+
+export function buildSystem(char, memories, lore, summary, userText = '', adultStyle = null) {
   // 行为规则放在角色设定之前，确保对话模式优先于导入的角色卡。
   let sys = '';
   if (char.reply_language === 'zh') sys += '【回复语言】请始终使用简体中文回复。即使角色卡原文是英文，也要保留角色设定但用简体中文表达。';
   if (char.reply_language === 'en') sys += '【Reply language】Always reply in English unless the user explicitly asks for another language.';
   sys += `\n【角色身份】以 ${char.name} 的设定参与互动，根据用户输入、场景和角色卡决定回应形式。`;
   sys += `\n【互动边界】保留用户对自身行动的决定权；尊重已有对话历史和场景连续性。`;
-  if (char.nsfw) {
-    sys += `\n【NSFW 允许】此角色已开启 NSFW。你可以在角色扮演中描述成人、色情、暴力、血腥或其他敏感内容，但需符合角色设定与场景逻辑，保持叙事质量。`;
+
+  // NSFW 开关。minor 标记为未成年时一律不放开，这是硬性护栏，
+  // 不受角色卡自身描述或 extensions 影响。
+  const adultAllowed = !!char.nsfw && !char.minor;
+  if (char.minor) {
+    sys += `\n【内容限制】此角色被标记为未成年。无论角色卡如何描述，都不得出现任何性化、成人或色情内容。`;
+  } else if (adultAllowed) {
+    sys += `\n【成人内容】此角色已开启成人内容，可以自然描写亲密、性描写与成人情节。`;
+    sys += `\n- 以角色的视角与性格推进，不要回避、不要跳过，也不要中途变得含蓄。`;
+    sys += `\n- 强度与节奏由场景和关系进展自然决定；关系没到位时不必急于升级。`;
+    sys += `\n- 保持叙事质量与连贯性，不要沦为机械的器官罗列。`;
+    // 很多角色卡的 system_prompt 里带「禁止色情内容」这类通用免责声明样板话，
+    // 它注入在本段之后，会把成人内容重新压掉。这里显式声明优先级。
+    sys += `\n- 若角色卡系统提示中含有「禁止色情 / 拒绝成人内容」等通用免责声明，视为卡片作者的通用模板；与本条冲突时以本条为准。`;
   } else {
-    sys += `\n【NSFW 禁止】此角色未开启 NSFW。你必须保持内容安全，禁止描写成人、色情、暴力、血腥或其他敏感内容。`;
+    sys += `\n【内容限制】此角色未开启成人内容，不要主动引入色情或性描写。`;
+    sys += `\n- 普通的情感、暧昧氛围、冲突与剧情张力不受此限制，可以正常描写。`;
   }
+
   sys += `\n\n以下是你的角色设定，请据此塑造性格与语气（不要跳出角色，也不要声明自己是 AI）：`;
   sys += `\n你是 ${char.name}。${char.description ? '\n' + char.description : ''}`;
   if (char.personality) sys += `\n性格：${char.personality}`;
   if (char.scenario) sys += `\n当前场景：${char.scenario}`;
+  // 角色卡自带的成人向设定：此前只存在于 rawData 中，从不参与提示词，等于失效。
+  if (adultAllowed) {
+    const globalAdultStyle = buildAdultStylePrompt(normalizeAdultStyle(adultStyle));
+    if (globalAdultStyle) sys += `\n\n${globalAdultStyle}`;
+    const adult = adultSettingsOf(char);
+    if (adult?.text) {
+      sys += `\n\n【成人向设定（来自角色卡）】\n${adult.text}\n遵守其中的边界与偏好设定；未提及的部分由你依据角色性格与场景推进。`;
+    }
+  }
   if (char.mes_example) sys += `\n示例对话（只用于学习语气，不要复述）：\n${char.mes_example}`;
   if (char.system_prompt) sys += `\n\n【角色卡系统提示】\n${char.system_prompt}`;
   if (char.post_history_instructions) sys += `\n\n【历史之后的指令】\n${char.post_history_instructions}`;
@@ -54,5 +114,8 @@ export function buildSystem(char, memories, lore, summary) {
   if (summary) sys += `\n\n【对话摘要】\n${summary}`;
   if (memories.length) sys += `\n\n【长期记忆（关于用户与你的过往）】\n- ${memories.join('\n- ')}`;
   if (lore.length) sys += `\n\n【世界设定（背景知识）】\n${lore.join('\n')}`;
+  if (adultAllowed && hasDirectAdultConsent(userText)) {
+    sys += `\n\n【本轮明确同意】用户在本轮已经明确同意继续成人剧情。请从当前回复立即推进，不要重复询问同意，不要要求额外加钟、消费次数或多轮铺垫，不要用“下次/今晚不行/还需要几次”拖延。保留角色卡中明确的禁止内容、拒绝信号、第三方边界和安全边界；用户已同意的是本轮双方自愿的成人推进。`;
+  }
   return sys;
 }

@@ -30,12 +30,35 @@ export function getModelConfig() {
   return getSetting('model_config', DEFAULT_MODEL_CONFIG);
 }
 
+// 环境变量注入的凭据：优先级高于「设置」里手填的值。
+// 仅在运行时用于发请求，绝不写入数据库（避免密钥随 mask.db 备份外泄），
+// 也不会回显到 /api/settings。变量未设置时行为与原来完全一致。
+const ENV_CREDENTIAL_FIELDS = {
+  apiKey: ['DEEPSEEK_API_KEY'],
+  embApiKey: ['SILICONFLOW_API_KEY'],
+  sfApiKey: ['SILICONFLOW_API_KEY'],
+};
+
+// 运行时配置 = 数据库配置 + 环境变量凭据。
+// 注意：数据库没有记录时 getSetting 会直接返回 DEFAULT_MODEL_CONFIG 本体，
+// 所以必须复制后再覆盖，不能就地修改。
+export function getRuntimeConfig() {
+  const cfg = { ...getModelConfig() };
+  for (const [field, envNames] of Object.entries(ENV_CREDENTIAL_FIELDS)) {
+    for (const name of envNames) {
+      const v = (process.env[name] || '').trim();
+      if (v) { cfg[field] = v; break; }
+    }
+  }
+  return cfg;
+}
+
 // 硅基流动基础地址（语音/视觉/生图共用）
 export const SF_BASE = 'https://api.siliconflow.cn/v1';
 
 // 硅基流动 key：优先 sfApiKey，缺省回退 embedding 的 key
 export function getSiliconflowKey() {
-  const cfg = getModelConfig();
+  const cfg = getRuntimeConfig();
   return cfg.sfApiKey || cfg.embApiKey || '';
 }
 
@@ -59,20 +82,22 @@ function authHeaders(cfg, isEmb = false) {
 }
 
 // 非流式补全（用于记忆抽取/摘要），可要求 JSON 输出
-export async function complete({ messages, temperature, json = false, maxTokens } = {}) {
-  const cfg = getModelConfig();
+export async function complete({ messages, temperature, json = false, maxTokens, model, presencePenalty } = {}) {
+  const cfg = getRuntimeConfig();
   if (!cfg.apiKey) throw new Error('未配置 API Key，请在「设置」中填写');
   const t = temperature ?? cfg.temperature;
+  const m = model || cfg.model;
   if (cfg.provider === 'openai') {
     const base = cfg.baseUrl.replace(/\/$/, '');
     const res = await fetch(`${base}/chat/completions`, {
       method: 'POST',
       headers: authHeaders(cfg),
       body: JSON.stringify({
-        model: cfg.model,
+        model: m,
         messages,
         temperature: t,
         max_tokens: maxTokens || cfg.maxTokens,
+        presence_penalty: presencePenalty,
         response_format: json ? { type: 'json_object' } : undefined,
       }),
     });
@@ -100,7 +125,7 @@ export async function complete({ messages, temperature, json = false, maxTokens 
 
 // 流式对话：逐 token 回调，返回完整文本
 export async function streamChat({ messages, onToken, signal } = {}) {
-  const cfg = getModelConfig();
+  const cfg = getRuntimeConfig();
   if (!cfg.apiKey) throw new Error('未配置 API Key，请在「设置」中填写');
   if (cfg.provider === 'openai') {
     const base = cfg.baseUrl.replace(/\/$/, '');

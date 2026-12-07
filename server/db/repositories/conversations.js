@@ -14,6 +14,11 @@ export function createConversation(characterId, title = '新对话') {
   return getConversation(id);
 }
 export function deleteConversation(id) { return db.prepare('DELETE FROM conversations WHERE id=?').run(id).changes > 0; }
+// 重命名会话（规格：Session 支持重命名）
+export function renameConversation(id, title) {
+  return db.prepare('UPDATE conversations SET title=?, updated_at=? WHERE id=?')
+    .run(String(title || '').slice(0, 120), Date.now(), id).changes > 0;
+}
 export function clearConversations(characterId) { return db.prepare('DELETE FROM conversations WHERE character_id=?').run(characterId).changes; }
 export function syncConversation(id) {
   db.prepare('UPDATE conversations SET message_count=(SELECT COUNT(*) FROM messages WHERE conversation_id=?),updated_at=? WHERE id=?')

@@ -324,9 +324,21 @@ button:hover .avatar-mask { opacity: 1 !important; }
 .immersive-shell .chat-head { background: rgba(13,14,24,.88); border-color: rgba(255,255,255,.12); padding-left: 24px; padding-right: 24px; }
 .immersive-head-action { flex-shrink: 0; border: 1px solid rgba(255,255,255,.18); border-radius: 999px; padding: 8px 13px; font-size: 13px; white-space: nowrap; }
 .immersive-shell .chat-body { background: #10111c; padding: 28px 5%; }
-.immersive-shell.chat-shell[style*="--chat-bg-image"] .chat-body::before { opacity: 0; }
+.immersive-shell.chat-shell[style*="--chat-bg-image"] .chat-body::before { opacity: .34; }
 .immersive-shell .composer { background: rgba(30,31,44,.94); border-color: rgba(255,255,255,.08); padding: 16px 5%; }
-.immersive-shell .composer textarea { background: #292a38; color: #f4f2f7; }
+.immersive-shell .composer textarea {
+  background: #292a38;
+  /* -webkit-text-fill-color 优先级高于 color：WebKit/iOS WebView 会用自己的
+     表单控件前景色渲染 textarea，不显式设置时文字会变成灰白色，看不清 */
+  color: #f4f2f7;
+  -webkit-text-fill-color: #f4f2f7;
+}
+.immersive-shell .composer textarea:focus {
+  background: #30313f; color: #f4f2f7; -webkit-text-fill-color: #f4f2f7;
+}
+.immersive-shell .composer textarea::placeholder {
+  color: #b9bac5; -webkit-text-fill-color: #b9bac5; opacity: 1;
+}
 .immersive-shell .bubble.bot, .immersive-shell .bubble.user { border-radius: 20px; max-width: min(52em, 88%); padding: 16px 20px; font-size: 17px; line-height: 1.7; }
 .immersive-shell .bubble.bot { background: #242531; color: #f6f4f9; }
 .immersive-shell .bubble.user { background: #302f3d; color: #f6f4f9; }
@@ -335,8 +347,10 @@ button:hover .avatar-mask { opacity: 1 !important; }
 .immersive-story-label { display: block; width: fit-content; margin-left: auto; padding: 5px 13px; border-radius: 999px; background: #30313c; color: #f5f3f8; font-size: 12px; }
 .immersive-story-intro p { margin: 14px 0 0; white-space: pre-wrap; line-height: 1.85; font-size: 17px; color: #eeedf1; }
 .immersive-profile { position: relative; flex: 0 0 min(35vw, 560px); min-width: 310px; border: 1px solid rgba(255,255,255,.18); border-radius: 28px; overflow: hidden; background: #0d0e18; min-height: 0; isolation: isolate; }
-.immersive-profile-cover { position: absolute; inset: 0 0 auto; width: 100%; height: 60%; object-fit: cover; object-position: center top; z-index: -2; }
-.immersive-profile-shade { position: absolute; inset: 0; z-index: -1; background: linear-gradient(to bottom, rgba(13,14,24,.06) 0%, rgba(13,14,24,.22) 26%, #0d0e18 61%, #0d0e18 100%); }
+/* 不使用负 z-index：在 isolation/不同浏览器下负层会被父背景盖掉，表现为封面消失。 */
+.immersive-profile-cover { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center top; z-index: 0; display: block; }
+.immersive-profile-shade { position: absolute; inset: 0; z-index: 1; background: linear-gradient(to bottom, rgba(13,14,24,.08) 0%, rgba(13,14,24,.24) 28%, rgba(13,14,24,.96) 68%, #0d0e18 100%); pointer-events: none; }
+.immersive-profile > *:not(.immersive-profile-cover):not(.immersive-profile-shade) { position: relative; z-index: 2; }
 .immersive-profile-top { display: flex; justify-content: space-between; align-items: center; padding: 20px 22px; color: rgba(255,255,255,.72); }
 .immersive-profile-kicker { font-size: 13px; letter-spacing: .12em; text-transform: uppercase; }
 .immersive-profile-close { display: grid; place-items: center; border: 0; background: rgba(255,255,255,.12); color: #fff; border-radius: 50%; width: 36px; height: 36px; cursor: pointer; }
@@ -434,6 +448,10 @@ button:hover .avatar-mask { opacity: 1 !important; }
   min-height: 40px; max-height: 130px; transition: background 0.15s;
 }
 .composer textarea::placeholder { color: var(--ink-faint); }
+.composer textarea { -webkit-text-fill-color: var(--ink); }
+.composer textarea::placeholder { color: #858896; opacity: 1; }
+.mask-desktop .composer textarea, .immersive-shell .composer textarea { color: #f4f2f7; -webkit-text-fill-color: #f4f2f7; }
+.mask-desktop .composer textarea::placeholder, .immersive-shell .composer textarea::placeholder { color: #b9bac5; opacity: 1; }
 .composer textarea:focus { outline: none; background: var(--surface-2); }
 .send-btn {
   width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0; border: none; cursor: pointer;
