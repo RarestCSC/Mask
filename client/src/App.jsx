@@ -75,6 +75,28 @@ export default function App() {
     if (desktopForced) document.body.classList.add('mask-desktop');
     else document.body.classList.remove('mask-desktop');
   }, [theme, desktopForced]);
+
+  // iPhone 添加到主屏后，软键盘/地址栏变化会让 100vh 之外的底部输入区跑到屏幕外。
+  // 用 visualViewport 的真实高度写进 --app-height，CSS 里按它排版。
+  useEffect(() => {
+    const vv = window.visualViewport;
+    const root = document.documentElement;
+    const apply = () => {
+      const h = vv ? vv.height : window.innerHeight;
+      if (h) root.style.setProperty('--app-height', `${Math.round(h)}px`);
+    };
+    apply();
+    vv?.addEventListener('resize', apply);
+    vv?.addEventListener('scroll', apply);
+    window.addEventListener('orientationchange', apply);
+    window.addEventListener('resize', apply);
+    return () => {
+      vv?.removeEventListener('resize', apply);
+      vv?.removeEventListener('scroll', apply);
+      window.removeEventListener('orientationchange', apply);
+      window.removeEventListener('resize', apply);
+    };
+  }, []);
   // 挂载时从服务端拉取主题，保证 PC 与移动端一致（服务端为权威来源）
   useEffect(() => {
     api.getProfile().then((p) => {

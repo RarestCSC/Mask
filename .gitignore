@@ -1,6 +1,10 @@
 # Dependencies
 node_modules/
 client/node_modules/
+# 本项目用 npm（package-lock.json）；pnpm 只是本地验证时的临时产物
+pnpm-lock.yaml
+client/pnpm-lock.yaml
+pnpm-workspace.yaml
 
 # Build output and packaged applications
 dist/

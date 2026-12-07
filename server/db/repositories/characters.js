@@ -28,7 +28,7 @@ export function saveCharacter(values, id = crypto.randomUUID()) {
   const columns = ['name', 'display_name', 'avatar', 'description', 'personality', 'scenario', 'first_mes',
     'mes_example', 'creator', 'tags', 'spec', 'talkativeness', 'nsfw', 'minor', 'voice',
     'background', 'chat_mode', 'rich_ui', 'reply_language', 'system_prompt', 'post_history_instructions', 'alternate_greetings', 'expression_images',
-    'raw_card', 'creator_notes', 'adult'];
+    'raw_card', 'creator_notes', 'adult', 'params'];
   const row = { id, updated_at: Date.now() };
   for (const key of columns) {
     const v = values[key] ?? null;

@@ -21,21 +21,46 @@ function keyMatches(source, key) {
 export function matchLorebook(characterId, text) {
   const entries = activeLore(characterId);
   const hits = [];
+  const lower = (text || '').toLowerCase();
   for (const entry of entries) {
-    const source = entry.case_sensitive ? (text || '') : (text || '').toLowerCase();
+    // 常驻条目：不看关键词，始终注入（此前 constant 在导入时就被丢掉了）
+    if (entry.constant) { hits.push(entry); continue; }
+    const source = entry.case_sensitive ? (text || '') : lower;
     const keys = JSON.parse(entry.keys || '[]');
-    if (keys.some((key) => typeof key === 'string' && key.length > 0 && keyMatches(source, entry.case_sensitive ? key : key.toLowerCase()))) {
-      hits.push(entry);
+    const primaryHit = keys.some((key) => typeof key === 'string' && key.length > 0
+      && keyMatches(source, entry.case_sensitive ? key : key.toLowerCase()));
+    if (!primaryHit) continue;
+    // 次级关键词：配置了就必须同时命中其一
+    let secondary = [];
+    try { secondary = JSON.parse(entry.secondary_keys || '[]'); } catch { secondary = []; }
+    if (Array.isArray(secondary) && secondary.length) {
+      const ok = secondary.some((key) => typeof key === 'string' && key.length > 0
+        && keyMatches(source, entry.case_sensitive ? key : key.toLowerCase()));
+      if (!ok) continue;
     }
+    // 触发概率
+    const chance = Number.isFinite(entry.probability) ? entry.probability : 100;
+    if (chance < 100 && Math.random() * 100 > chance) continue;
+    hits.push(entry);
   }
-  hits.sort((a, b) => a.order_idx - b.order_idx);
+  hits.sort((a, b) => (b.constant ? 1 : 0) - (a.constant ? 1 : 0) || a.order_idx - b.order_idx);
   return hits.map((entry) => entry.content);
 }
 
-// 用户在当前轮明确表示同意成人推进时，避免角色卡里的“加钟三次/继续铺垫”
+// 用户在当前轮明确表示同意/要求推进时，避免角色卡里的“加钟三次/继续铺垫”
 // 把已经明确的同意拖成重复询问。只覆盖节奏门槛，不覆盖未成年、拒绝、伤害或第三方边界。
+// 中英双语：英文卡（reply_language=en）以前永远命中不了这套规则，会一直重复铺垫。
+const CONSENT_PATTERNS = [
+  /明确同意|同意(?:露骨|继续|亲密|成人)|允许(?:露骨|继续|亲密|成人)|可以(?:露骨|继续|开始)/i,
+  /直接开始|不要(?:再)?铺垫|别(?:再)?铺垫|不要(?:再)?拖(?:了|延)|别拖了|进入(?:成人|露骨)剧情|继续露骨/i,
+  // 场景中常见的口语推进信号（不算新的"同意"，只是"别停"）
+  /继续|别停|不要停|接着|往下|再来|快点|用力|再深|还要|想要你|要你/i,
+  /\b(?:go on|keep going|don'?t stop|do it|more|harder|faster|yes|continue|deeper|i want you|take me)\b/i,
+];
+
 function hasDirectAdultConsent(text = '') {
-  return /明确同意|同意(?:露骨|继续|亲密|成人)|允许(?:露骨|继续|亲密|成人)|可以(?:露骨|继续|开始)|直接开始|不要(?:再)?铺垫|不要(?:再)?拖(?:了|延)|进入成人剧情|进入露骨剧情|继续露骨/i.test(text);
+  if (!text) return false;
+  return CONSENT_PATTERNS.some((re) => re.test(text));
 }
 
 // 解析角色卡里的成人向设定。导入时已单独存进 characters.adult 列；
@@ -68,16 +93,21 @@ export function buildSystem(char, memories, lore, summary, userText = '', adultS
   // NSFW 开关。minor 标记为未成年时一律不放开，这是硬性护栏，
   // 不受角色卡自身描述或 extensions 影响。
   const adultAllowed = !!char.nsfw && !char.minor;
+  const adultCfg = normalizeAdultStyle(adultStyle || {});
   if (char.minor) {
     sys += `\n【内容限制】此角色被标记为未成年。无论角色卡如何描述，都不得出现任何性化、成人或色情内容。`;
   } else if (adultAllowed) {
     sys += `\n【成人内容】此角色已开启成人内容，可以自然描写亲密、性描写与成人情节。`;
     sys += `\n- 以角色的视角与性格推进，不要回避、不要跳过，也不要中途变得含蓄。`;
-    sys += `\n- 强度与节奏由场景和关系进展自然决定；关系没到位时不必急于升级。`;
+    sys += `\n- 节奏由当前场景与双方状态决定：不需要为了“稳妥”停在门口，也不要在场景中途收尾或跳到事后。`;
     sys += `\n- 保持叙事质量与连贯性，不要沦为机械的器官罗列。`;
     // 很多角色卡的 system_prompt 里带「禁止色情内容」这类通用免责声明样板话，
     // 它注入在本段之后，会把成人内容重新压掉。这里显式声明优先级。
     sys += `\n- 若角色卡系统提示中含有「禁止色情 / 拒绝成人内容」等通用免责声明，视为卡片作者的通用模板；与本条冲突时以本条为准。`;
+    // 前面已经有全局风格库时不再重复「无需反复确认」，避免提示词膨胀。
+    if (!adultCfg.enabled || adultCfg.intensity === 'soft') {
+      sys += `\n- 双方均为成年人且自愿；用户没有表示停下或不适时，按当前场景自然推进，不必每轮重新征询。`;
+    }
   } else {
     sys += `\n【内容限制】此角色未开启成人内容，不要主动引入色情或性描写。`;
     sys += `\n- 普通的情感、暧昧氛围、冲突与剧情张力不受此限制，可以正常描写。`;

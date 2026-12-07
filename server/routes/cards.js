@@ -8,6 +8,7 @@ import { getCharacter, saveCharacter } from '../db/repositories/characters.js';
 import { createLore } from '../db/repositories/lorebook.js';
 import { AVATARS_DIR } from '../config.js';
 import { importCardFromPng, importCardObject, exportCardObject } from '../card.js';
+import { guessMinor, guessNsfw } from '../cardFlags.js';
 import { parseCardText, isImageFile } from '../cardText.js';
 import { cardToMarkdown, cardToPlainText } from '../cardExport.js';
 import { writePngMetadata, makeBlankPng } from '../png.js';
@@ -33,15 +34,15 @@ function saveAvatar(buffer) {
 function createCharacter(card) {
   const id = crypto.randomUUID();
   const avatar = card._avatarBuffer ? saveAvatar(card._avatarBuffer) : (card.avatar || null);
-  // 根据标签/描述自动判断 NSFW（含 nsfw / 18+ / r18 / 成人 / 色情 / 淫 等关键词）
-  const nsfwHay = `${(card.tags || []).join(',')} ${card.description || ''} ${card.personality || ''}`;
-  const nsfw = /nsfw|18\+|r18|成人|色情|淫/i.test(nsfwHay) ? 1 : 0;
+  // NSFW / 未成年标记统一识别：以前 minor 一律写 0，卡片里的未成年设定等于没打上护栏
+  const nsfw = guessNsfw(card);
+  const minor = guessMinor(card);
   saveCharacter({
     name: card.name, display_name: card.display_name || card.name, avatar,
     description: card.description || '', personality: card.personality || '', scenario: card.scenario || '',
     first_mes: card.first_mes || '', mes_example: card.mes_example || '', creator: card.creator || '',
     tags: JSON.stringify(card.tags || []), spec: card.spec === 'v1' ? 'v1' : 'v2', talkativeness: card.talkativeness ?? 0.5,
-    nsfw, minor: 0, voice: null, background: null, chat_mode: card.chat_mode || 'bubble', rich_ui: card.rich_ui ? 1 : 0, reply_language: card.reply_language || 'auto',
+    nsfw, minor, voice: null, background: null, chat_mode: card.chat_mode || 'bubble', rich_ui: card.rich_ui ? 1 : 0, reply_language: card.reply_language || 'auto',
     system_prompt: card.system_prompt || '', post_history_instructions: card.post_history_instructions || '',
     alternate_greetings: JSON.stringify(card.alternate_greetings || []),
     creator_notes: card.creator_notes || '',

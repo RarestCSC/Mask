@@ -2,9 +2,18 @@
 import { getSetting } from './db.js';
 import { getRuntimeConfig } from './llm.js';
 
+// 解析真正的 embedding provider。
+// 设置页里的「与对话模型相同」= 字符串 'same'，以前它既不是 openai 也不是 gemini，
+// 于是直接 return null，语义检索静默失效（界面还显示"未启用"，看起来像没配 key）。
+function resolveProvider(cfg) {
+  const raw = cfg.embProvider;
+  if (!raw || raw === 'same') return cfg.provider || 'openai';
+  return raw;
+}
+
 export async function getEmbedding(text) {
   const cfg = getRuntimeConfig();
-  const embProvider = cfg.embProvider || cfg.provider;
+  const embProvider = resolveProvider(cfg);
   const base = (cfg.embBaseUrl || cfg.baseUrl || '').replace(/\/$/, '');
   const key = cfg.embApiKey || cfg.apiKey;
   const model = cfg.embModel || 'text-embedding-3-small';
@@ -14,6 +23,7 @@ export async function getEmbedding(text) {
     const res = await fetch(`${base}/embeddings`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(60000),
       body: JSON.stringify({ input: text, model }),
     });
     if (!res.ok) throw new Error(`Embedding 错误 ${res.status}: ${await res.text()}`);
@@ -24,6 +34,7 @@ export async function getEmbedding(text) {
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(60000),
       body: JSON.stringify({ content: { parts: [{ text }] } }),
     });
     if (!res.ok) throw new Error(`Embedding 错误 ${res.status}: ${await res.text()}`);

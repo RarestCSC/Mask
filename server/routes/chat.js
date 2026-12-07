@@ -3,9 +3,9 @@ import express from 'express';
 import { getCharacter } from '../db/repositories/characters.js';
 import {
   listConversations, getConversation, createConversation, deleteConversation, renameConversation,
-  clearConversations, listMessages, deleteMessage,
+  clearConversations, listMessages, deleteMessage, updateMessage, deleteMessagesAfter,
 } from '../db/repositories/conversations.js';
-import { streamConversation } from '../chat/service.js';
+import { streamConversation, greetingList } from '../chat/service.js';
 
 const router = express.Router();
 
@@ -41,18 +41,45 @@ router.delete('/:id/messages/:msgId', (req, res) => {
   res.json({ ok: deleteMessage(req.params.id, req.params.msgId) });
 });
 
+// 编辑消息（内容 + 可选「改完重发」）
+router.patch('/:id/messages/:msgId', (req, res) => {
+  const conv = getConversation(req.params.id);
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  const content = req.body?.content;
+  if (typeof content !== 'string' || !content.trim()) return res.status(400).json({ error: '内容不能为空' });
+  const updated = updateMessage(req.params.id, req.params.msgId, content.trim());
+  if (!updated) return res.status(404).json({ error: '消息不存在' });
+  const { rowid, ...message } = updated;
+  res.json(message);
+});
+
+// 删除这条之后的所有消息（保留这条）
+router.delete('/:id/messages/:msgId/after', (req, res) => {
+  if (!getConversation(req.params.id)) return res.status(404).json({ error: '会话不存在' });
+  res.json({ ok: true, deleted: deleteMessagesAfter(req.params.id, req.params.msgId) });
+});
+
 router.delete('/clear/:characterId', (req, res) => {
   res.json({ ok: true, deleted: clearConversations(req.params.characterId) });
 });
 
+// 开场白候选（含备用开场白），供新建会话时选择
+router.get('/greetings/:characterId', (req, res) => {
+  const character = getCharacter(req.params.characterId);
+  if (!character) return res.status(404).json({ error: '角色不存在' });
+  let alternates = character.alternate_greetings;
+  if (typeof alternates === 'string') { try { alternates = JSON.parse(alternates); } catch { alternates = []; } }
+  res.json(greetingList({ ...character, alternate_greetings: alternates }));
+});
+
 router.post('/chat', async (req, res) => {
-  const { conversation_id, character_id, message, regenerate, images, voice } = req.body || {};
+  const { conversation_id, character_id, message, regenerate, regenerateFrom, images, voice, greetingIdx } = req.body || {};
   const character = getCharacter(character_id);
   if (!character) return res.status(404).json({ error: '角色不存在' });
   if (message != null && typeof message !== 'string') return res.status(400).json({ error: '消息格式无效' });
   if (images != null && !Array.isArray(images)) return res.status(400).json({ error: '图片格式无效' });
-  if (!regenerate && !message?.trim() && !images?.length && !voice?.file) return res.status(400).json({ error: '消息不能为空' });
-  if (regenerate && !conversation_id) return res.status(400).json({ error: '没有可重新生成的会话' });
+  if (!regenerate && !regenerateFrom && !message?.trim() && !images?.length && !voice?.file) return res.status(400).json({ error: '消息不能为空' });
+  if ((regenerate || regenerateFrom) && !conversation_id) return res.status(400).json({ error: '没有可重新生成的会话' });
   if (conversation_id) {
     const conversation = getConversation(conversation_id);
     if (!conversation) return res.status(404).json({ error: '会话不存在' });
@@ -63,10 +90,18 @@ router.post('/chat', async (req, res) => {
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
   const send = (event) => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(event)}\n\n`); };
+  // 客户端关闭连接（点了「停止」或切走页面）就中止上游请求，
+  // 已经生成的部分由 service 层补存，不会白花 token 也不会丢内容。
+  // 注意：必须监听 res 而不是 req —— req 的 close 在请求体读完后就会触发。
+  const controller = new AbortController();
+  res.on('close', () => { if (!res.writableEnded) controller.abort(new Error('client closed')); });
   try {
-    await streamConversation({ character, characterId: character_id, conversationId: conversation_id, message, regenerate, images, voice }, send);
+    await streamConversation(
+      { character, characterId: character_id, conversationId: conversation_id, message, regenerate, regenerateFrom, greetingIdx, images, voice, signal: controller.signal },
+      send
+    );
   } catch (error) {
-    send({ type: 'error', message: error.message });
+    if (!controller.signal.aborted) send({ type: 'error', message: error.message });
   } finally {
     if (!res.writableEnded) res.end();
   }

@@ -102,11 +102,23 @@ export async function generateCard({ description, complexity = 'auto' }) {
   return card;
 }
 
-// 对已有卡片做增量修改：只改用户要求的部分，其余保持不变
-export async function modifyCard({ card, instruction }) {
-  const req = (instruction || '').trim();
-  if (!req) throw new Error('请描述你想怎么改');
-  const current = card?.rawData || {
+// 取出「当前卡片」的完整对象。
+// 注意：数据库行里存的是 raw_card（JSON 字符串），内存里的导入结果是 rawData；
+// 以前只读 rawData，传数据库行时永远拿不到原始卡片，character_book / extensions.adult
+// 全都在 AI 修改后丢失。
+function toRawCard(card) {
+  const src = card?.rawData ?? card?.raw_card;
+  if (typeof src === 'string') {
+    try { return JSON.parse(src); } catch { return null; }
+  }
+  if (src && typeof src === 'object') return src;
+  return null;
+}
+
+function currentCardObject(card) {
+  const raw = toRawCard(card);
+  if (raw) return raw;
+  return {
     spec: 'chara_card_v2', spec_version: '2.0',
     data: {
       name: card?.name, description: card?.description, personality: card?.personality,
@@ -116,6 +128,13 @@ export async function modifyCard({ card, instruction }) {
       alternate_greetings: card?.alternate_greetings, tags: card?.tags,
     },
   };
+}
+
+// 对已有卡片做增量修改：只改用户要求的部分，其余保持不变
+export async function modifyCard({ card, instruction }) {
+  const req = (instruction || '').trim();
+  if (!req) throw new Error('请描述你想怎么改');
+  const current = currentCardObject(card);
 
   const messages = [
     {
@@ -147,7 +166,7 @@ export async function modifyCard({ card, instruction }) {
 
 // 扩写 / 简化（规格文档第十六节）
 export async function expandCard({ card, mode = 'enrich' }) {
-  const current = card?.rawData || { spec: 'chara_card_v2', data: { ...card } };
+  const current = currentCardObject(card);
   const brief = {
     enrich: '丰富这张角色卡：补充外貌、说话习惯、具体细节、世界观条目、开场白与备用开场白。保留原有设定不变，只做增补。',
     world: '扩展世界观：补充地点、势力、时间线与关键设定，并写入 character_book 条目。保留原有设定不变。',

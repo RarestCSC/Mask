@@ -21,7 +21,8 @@ const DEFAULT_MODEL_CONFIG = {
   asrModel: 'FunAudioLLM/SenseVoiceSmall',
   visionModel: 'Qwen/Qwen3-VL-8B-Instruct',  // 识图（视觉模型）
   imgModel: 'Qwen/Qwen-Image',               // 生图
-  nsfwImgApiKey: '',                         // stablediffusionapi.com key（NSFW 生图）
+  nsfwImgApiKey: '',                         // 无审核生图（默认 stablediffusionapi.com，可换自建）
+  nsfwImgBaseUrl: 'https://stablediffusionapi.com/api/v4/dreambooth',
   nsfwImgModel: 'nsfw',
   allowNsfwGen: false,                       // 全局 NSFW 生图开关
 };
@@ -82,7 +83,7 @@ function authHeaders(cfg, isEmb = false) {
 }
 
 // 非流式补全（用于记忆抽取/摘要），可要求 JSON 输出
-export async function complete({ messages, temperature, json = false, maxTokens, model, presencePenalty } = {}) {
+export async function complete({ messages, temperature, json = false, maxTokens, model, presencePenalty, timeoutMs = 120000 } = {}) {
   const cfg = getRuntimeConfig();
   if (!cfg.apiKey) throw new Error('未配置 API Key，请在「设置」中填写');
   const t = temperature ?? cfg.temperature;
@@ -92,6 +93,7 @@ export async function complete({ messages, temperature, json = false, maxTokens,
     const res = await fetch(`${base}/chat/completions`, {
       method: 'POST',
       headers: authHeaders(cfg),
+      signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({
         model: m,
         messages,
@@ -105,17 +107,17 @@ export async function complete({ messages, temperature, json = false, maxTokens,
     const data = await res.json();
     return data.choices?.[0]?.message?.content || '';
   } else if (cfg.provider === 'gemini') {
-    const url = `${cfg.baseUrl.replace(/\/$/, '')}/models/${cfg.model}:generateContent?key=${cfg.apiKey}`;
+    const url = `${cfg.baseUrl.replace(/\/$/, '')}/models/${m}:generateContent?key=${cfg.apiKey}`;
     const contents = messages
-      .filter((m) => m.role !== 'system')
-      .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
-    const sys = messages.find((m) => m.role === 'system');
+      .filter((msg) => msg.role !== 'system')
+      .map((msg) => ({ role: msg.role === 'assistant' ? 'model' : 'user', parts: [{ text: msg.content }] }));
+    const sys = messages.find((msg) => msg.role === 'system');
     const body = {
       contents,
       generationConfig: { temperature: t, maxOutputTokens: maxTokens || cfg.maxTokens, responseMimeType: json ? 'application/json' : 'text/plain' },
     };
     if (sys) body.systemInstruction = { parts: [{ text: sys.content }] };
-    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) throw new Error(`LLM 错误 ${res.status}: ${await res.text()}`);
     const data = await res.json();
     return data.candidates?.[0]?.content?.parts?.map((p) => p.text).join('') || '';
@@ -123,58 +125,110 @@ export async function complete({ messages, temperature, json = false, maxTokens,
   throw new Error('不支持的 provider: ' + cfg.provider);
 }
 
-// 流式对话：逐 token 回调，返回完整文本
-export async function streamChat({ messages, onToken, signal } = {}) {
+// 流式对话：逐 token 回调，返回 { text, finishReason }
+// finishReason 用于判断是否被 max_tokens 截断（"length"），上层据此自动续写。
+export async function streamChat({ messages, onToken, signal, model, temperature, maxTokens, presencePenalty, frequencyPenalty, stop, timeoutMs = 180000 } = {}) {
   const cfg = getRuntimeConfig();
   if (!cfg.apiKey) throw new Error('未配置 API Key，请在「设置」中填写');
+  const m = model || cfg.model;
+  const t = temperature ?? cfg.temperature;
+  const mt = maxTokens || cfg.maxTokens;
+  const timeout = timeoutSignal(timeoutMs, signal);
   if (cfg.provider === 'openai') {
     const base = cfg.baseUrl.replace(/\/$/, '');
     const res = await fetch(`${base}/chat/completions`, {
       method: 'POST',
       headers: authHeaders(cfg),
-      body: JSON.stringify({ model: cfg.model, messages, temperature: cfg.temperature, max_tokens: cfg.maxTokens, stream: true }),
-      signal,
+      body: JSON.stringify({
+        model: m, messages, temperature: t, max_tokens: mt, stream: true,
+        presence_penalty: presencePenalty,
+        frequency_penalty: frequencyPenalty,
+        stop: Array.isArray(stop) && stop.length ? stop : undefined,
+      }),
+      signal: timeout.signal,
     });
     if (!res.ok) throw new Error(`LLM 错误 ${res.status}: ${await res.text()}`);
-    return await consumeSSE(res.body, onToken, (d) => d.choices?.[0]?.delta?.content);
+    return await consumeSSE(res.body, onToken, (d) => d.choices?.[0]?.delta?.content, (d) => d.choices?.[0]?.finish_reason, timeout);
   } else if (cfg.provider === 'gemini') {
-    const url = `${cfg.baseUrl.replace(/\/$/, '')}/models/${cfg.model}:streamGenerateContent?alt=sse&key=${cfg.apiKey}`;
+    const url = `${cfg.baseUrl.replace(/\/$/, '')}/models/${m}:streamGenerateContent?alt=sse&key=${cfg.apiKey}`;
     const contents = messages
-      .filter((m) => m.role !== 'system')
-      .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
-    const sys = messages.find((m) => m.role === 'system');
-    const body = { contents, generationConfig: { temperature: cfg.temperature, maxOutputTokens: cfg.maxTokens } };
+      .filter((msg) => msg.role !== 'system')
+      .map((msg) => ({ role: msg.role === 'assistant' ? 'model' : 'user', parts: [{ text: msg.content }] }));
+    const sys = messages.find((msg) => msg.role === 'system');
+    const body = {
+      contents,
+      generationConfig: {
+        temperature: t,
+        maxOutputTokens: mt,
+        ...(Array.isArray(stop) && stop.length ? { stopSequences: stop } : {}),
+      },
+    };
     if (sys) body.systemInstruction = { parts: [{ text: sys.content }] };
-    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: timeout.signal });
     if (!res.ok) throw new Error(`LLM 错误 ${res.status}: ${await res.text()}`);
-    return await consumeSSE(res.body, onToken, (d) => d.candidates?.[0]?.content?.parts?.map((p) => p.text).join(''));
+    return await consumeSSE(
+      res.body,
+      onToken,
+      (d) => d.candidates?.[0]?.content?.parts?.map((p) => p.text).join(''),
+      (d) => d.candidates?.[0]?.finishReason,
+      timeout
+    );
   }
   throw new Error('不支持的 provider: ' + cfg.provider);
 }
 
-// 通用 SSE 解析：逐行 data: 提取增量
-async function consumeSSE(body, onToken, pick) {
+// 通用 SSE 解析：逐行 data: 提取增量与结束原因
+async function consumeSSE(body, onToken, pick, pickFinish, timeout) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   let full = '';
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let idx;
-    while ((idx = buffer.indexOf('\n')) >= 0) {
-      const line = buffer.slice(0, idx).trim();
-      buffer = buffer.slice(idx + 1);
-      if (!line.startsWith('data:')) continue;
-      const payload = line.slice(5).trim();
-      if (payload === '[DONE]') continue;
-      try {
-        const d = JSON.parse(payload);
-        const token = pick(d);
-        if (token) { full += token; onToken?.(token); }
-      } catch { /* 忽略不完整分片 */ }
+  let finishReason = null;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, idx).trim();
+        buffer = buffer.slice(idx + 1);
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (payload === '[DONE]') continue;
+        try {
+          const d = JSON.parse(payload);
+          const token = pick(d);
+          if (token) { full += token; onToken?.(token); }
+          const fin = pickFinish?.(d);
+          // Gemini 每个分片都可能带 finishReason（常见是 STOP），只记录最后一个非空值
+          if (fin) finishReason = String(fin).toLowerCase();
+        } catch { /* 忽略不完整分片 */ }
+      }
     }
+  } finally {
+    timeout?.cleanup?.();
+    try { await reader.cancel(); } catch { /* 已结束 */ }
   }
-  return full;
+  return { text: full, finishReason };
+}
+
+// 把「调用方传入的 signal」和「超时」合成一个 signal；用完清理定时器。
+function timeoutSignal(ms, external) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('请求超时')), ms);
+  // 不让超时定时器拖住事件循环：出错提前返回时不可能再走到 cleanup。
+  timer.unref?.();
+  const onAbort = () => controller.abort(external?.reason);
+  if (external) {
+    if (external.aborted) controller.abort(external.reason);
+    else external.addEventListener?.('abort', onAbort, { once: true });
+  }
+  return {
+    signal: controller.signal,
+    cleanup() {
+      clearTimeout(timer);
+      external?.removeEventListener?.('abort', onAbort);
+    },
+  };
 }

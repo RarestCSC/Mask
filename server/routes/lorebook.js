@@ -5,25 +5,44 @@ import * as loreRepo from '../db/repositories/lorebook.js';
 
 const router = express.Router();
 
+const FIELDS = ['keys', 'content', 'enabled', 'case_sensitive', 'order_idx', 'depth',
+  'constant', 'position', 'role', 'secondary_keys', 'scan_depth', 'probability'];
+
 router.get('/:characterId', (req, res) => {
   res.json(loreRepo.listLore(req.params.characterId));
 });
 
 router.post('/:characterId', (req, res) => {
   if (!getCharacter(req.params.characterId)) return res.status(404).json({ error: '角色不存在' });
-  const { keys = [], content = '', enabled = 1, case_sensitive = 0, order_idx = 0, depth = 3 } = req.body;
-  res.status(201).json(loreRepo.createLore(req.params.characterId, { keys, content, enabled, case_sensitive, order_idx, depth }));
+  const body = req.body || {};
+  const payload = {};
+  for (const key of FIELDS) if (body[key] !== undefined) payload[key] = body[key];
+  res.status(201).json(loreRepo.createLore(req.params.characterId, payload));
 });
 
 router.put('/:characterId/:id', (req, res) => {
-  const { keys, content, enabled, case_sensitive, order_idx, depth } = req.body;
   const cur = loreRepo.getLore(req.params.characterId, req.params.id);
   if (!cur) return res.status(404).json({ error: '条目不存在' });
-  res.json(loreRepo.updateLore(req.params.characterId, req.params.id, {
-    keys: keys ?? JSON.parse(cur.keys || '[]'), content: content ?? cur.content,
-    enabled: enabled != null ? enabled : cur.enabled, case_sensitive: case_sensitive != null ? case_sensitive : cur.case_sensitive,
-    order_idx: order_idx ?? cur.order_idx, depth: depth ?? cur.depth,
-  }));
+  const body = req.body || {};
+  const patch = {};
+  for (const key of FIELDS) {
+    if (body[key] !== undefined) patch[key] = body[key];
+    else if (key === 'keys') patch.keys = JSON.parse(cur.keys || '[]');
+    else if (key === 'secondary_keys') patch.secondary_keys = JSON.parse(cur.secondary_keys || '[]');
+    else if (key === 'content') patch.content = cur.content;
+    else patch[key] = cur[key];
+  }
+  res.json(loreRepo.updateLore(req.params.characterId, req.params.id, patch));
+});
+
+// 批量导入（SillyTavern 世界书 JSON / character_book 数组）
+router.post('/:characterId/import', (req, res) => {
+  if (!getCharacter(req.params.characterId)) return res.status(404).json({ error: '角色不存在' });
+  const raw = req.body?.entries ?? req.body;
+  // ST 的世界书是 { entries: { "0": {...}, "1": {...} } }，也兼容数组
+  const entries = Array.isArray(raw) ? raw : Object.values(raw || {});
+  const count = loreRepo.importLoreEntries(req.params.characterId, entries);
+  res.status(201).json({ ok: true, count });
 });
 
 router.delete('/:characterId/:id', (req, res) => {

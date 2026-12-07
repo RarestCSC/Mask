@@ -7,9 +7,9 @@ import { getAdultStyle, normalizeAdultStyle } from '../adultStyle.js';
 const router = express.Router();
 const SECRET_FIELDS = ['apiKey', 'embApiKey', 'sfApiKey', 'nsfwImgApiKey'];
 const CONFIG_FIELDS = [
-  'provider', 'baseUrl', 'model', 'temperature', 'maxTokens',
+  'provider', 'baseUrl', 'model', 'temperature', 'maxTokens', 'topP', 'presencePenalty', 'frequencyPenalty',
   'embProvider', 'embBaseUrl', 'embModel', 'ttsModel', 'ttsVoice',
-  'asrModel', 'visionModel', 'imgModel', 'nsfwImgModel', 'allowNsfwGen',
+  'asrModel', 'visionModel', 'imgModel', 'nsfwImgModel', 'nsfwImgBaseUrl', 'allowNsfwGen',
   ...SECRET_FIELDS,
 ];
 
@@ -58,6 +58,37 @@ router.post('/', (req, res) => {
   if (Object.hasOwn(incoming, 'adultStyle')) setSetting('adult_style', normalizeAdultStyle(incoming.adultStyle));
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ...publicConfig(merged), adultStyle: getAdultStyle(getSetting) });
+});
+
+// 测试连接：用户填错 baseUrl / key 时，以前只能到聊天页试错。
+router.post('/test', async (req, res) => {
+  const startedAt = Date.now();
+  try {
+    const { complete, getRuntimeConfig } = await import('../llm.js');
+    const cfg = getRuntimeConfig();
+    const out = await complete({
+      messages: [{ role: 'user', content: '回复 OK 两个字母即可' }],
+      maxTokens: 8,
+      temperature: 0,
+      timeoutMs: 20000,
+    });
+    res.json({ ok: true, latencyMs: Date.now() - startedAt, model: cfg.model, provider: cfg.provider, reply: String(out || '').slice(0, 60) });
+  } catch (error) {
+    res.status(400).json({ ok: false, latencyMs: Date.now() - startedAt, error: error.message });
+  }
+});
+
+// 测试 embedding：语义记忆是否真的可用（界面之前只能靠本地猜）
+router.post('/test-embedding', async (req, res) => {
+  const startedAt = Date.now();
+  try {
+    const { getEmbedding } = await import('../embeddings.js');
+    const vec = await getEmbedding('测试');
+    if (!vec) return res.status(400).json({ ok: false, error: '未配置可用的 Embedding Key' });
+    res.json({ ok: true, latencyMs: Date.now() - startedAt, dim: vec.length });
+  } catch (error) {
+    res.status(400).json({ ok: false, latencyMs: Date.now() - startedAt, error: error.message });
+  }
 });
 
 export default router;

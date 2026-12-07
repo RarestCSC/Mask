@@ -1,4 +1,6 @@
 // 服务入口：聚合路由、静态托管、头像服务、跨设备监听
+// 必须第一个 import：它把 --dev / --no-listen 翻译成环境变量
+import './flags.js';
 import express from 'express';
 import fs from 'node:fs';
 import https from 'node:https';
@@ -18,6 +20,7 @@ import cards from './routes/cards.js';
 import cardAI from './routes/cardAI.js';
 import images from './routes/images.js';
 import voice from './routes/voice.js';
+import dataRoutes from './routes/data.js';
 import { ensureDefaultConfig } from './llm.js';
 
 const app = express();
@@ -104,6 +107,7 @@ app.use('/api/cards', cards);
 app.use('/api/card-ai', cardAI);
 app.use('/api/images', images);
 app.use('/api/voice', voice);
+app.use('/api/data', dataRoutes);
 
 // 生产：托管前端构建产物（构建输出位于项目根 dist，而非 server/dist）
 const dist = path.join(ROOT, '..', 'dist');

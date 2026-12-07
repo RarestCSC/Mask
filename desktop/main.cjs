@@ -17,11 +17,16 @@ let serverProc;
 function findNodeBin() {
   if (process.env.MASK_NODE_BIN) return process.env.MASK_NODE_BIN;
   const fs = require('node:fs');
-  const candidates = [
-    '/opt/homebrew/bin/node',
-    '/usr/local/bin/node',
-  ];
-  for (const p of candidates) if (fs.existsSync(p)) return p;
+  const candidates = process.platform === 'win32'
+    ? [
+      path.join(process.env.ProgramFiles || 'C:\\Program Files', 'nodejs', 'node.exe'),
+      path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'nodejs', 'node.exe'),
+      path.join(process.env.LOCALAPPDATA || '', 'Programs', 'nodejs', 'node.exe'),
+      path.join(process.env.APPDATA || '', 'npm', 'node.exe'),
+    ]
+    : ['/opt/homebrew/bin/node', '/usr/local/bin/node'];
+  for (const p of candidates) if (p && fs.existsSync(p)) return p;
+  // 退回 PATH 里的 node（Windows 上同样可用）
   return 'node';
 }
 

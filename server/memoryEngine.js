@@ -1,15 +1,19 @@
 // 长期记忆引擎：抽取 → 向量化 → RRF 融合检索 → 跨会话注入；锚定；摘要
 import { getEmbedding, cosine } from './embeddings.js';
 import { complete } from './llm.js';
+import db from './db.js';
 import {
   insertMemory,
   listMemories as listMemoryRows,
   vectorMemories,
   pinnedMemories,
   searchMemories,
+  searchMemoriesLike,
   deleteMemory as deleteMemoryRow,
   deleteAllMemories as deleteAllMemoryRows,
   setPinned as setPinnedRow,
+  getMemory,
+  updateMemory as updateMemoryRow,
 } from './db/repositories/memories.js';
 
 const RRF_K = 60;
@@ -78,8 +82,17 @@ export async function extractMemories(characterId, transcript) {
 }
 
 export async function storeMemory(characterId, { type, content, importance, keywords, source = 'manual', pinned = 0 }) {
-  const emb = await getEmbedding(`${content} ${(keywords || []).join(' ')}`).catch(() => null);
-  return insertMemory(characterId, { type, content, importance: importance ?? 0.5, keywords, embedding: emb ? vecToBuf(emb) : null, pinned, source });
+  const text = String(content || '').trim();
+  if (!text) return null;
+  // 去重：完全相同的记忆不再重复插入，改为抬高 importance（越反复出现越重要）
+  const dup = db.prepare('SELECT id,importance FROM memories WHERE character_id=? AND content=?').get(characterId, text);
+  if (dup) {
+    db.prepare('UPDATE memories SET importance=? WHERE id=?')
+      .run(Math.min(1, Math.max(dup.importance ?? 0.5, importance ?? 0.5) + 0.05), dup.id);
+    return dup.id;
+  }
+  const emb = await getEmbedding(`${text} ${(keywords || []).join(' ')}`).catch(() => null);
+  return insertMemory(characterId, { type, content: text, importance: importance ?? 0.5, keywords, embedding: emb ? vecToBuf(emb) : null, pinned, source });
 }
 
 // 向量 + 关键词 RRF 融合检索
@@ -99,18 +112,39 @@ export async function retrieveMemories(characterId, query, { limit = 8 } = {}) {
     for (const r of rows) {
       const v = bufToVec(r.embedding);
       if (!v) continue;
-      scored.push({ id: r.id, s: cosine(qEmb, v) });
+      // importance 参与排序：经常被强调的记忆更容易被召回
+      scored.push({ id: r.id, s: cosine(qEmb, v) * (0.6 + 0.4 * (r.importance ?? 0.5)) });
     }
     scored.sort((a, b) => b.s - a.s);
     scored.slice(0, 20).forEach((r, i) => add(r.id, 1 / (RRF_K + i + 1), r.content));
   }
 
-  // 2) 关键词检索（FTS5）
+  // 2) 关键词检索（FTS5 trigram + 短词 LIKE 兜底）
   if (query) {
     try {
-      const q = `"${query.replace(/"/g, '')}"`;
-      const fts = searchMemories(characterId, q);
-      fts.forEach((r, i) => add(r.id, 1 / (RRF_K + i + 1), r.content));
+      const terms = String(query)
+        .split(/[\s，。、！？；：,.!?;:()（）"“”'']+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 1);
+      const seen = new Set();
+      const push = (rows) => {
+        for (const r of rows) {
+          if (seen.has(r.id)) continue;
+          seen.add(r.id);
+          add(r.id, 1 / (RRF_K + seen.size), r.content);
+        }
+      };
+      // trigram 需要 ≥3 个字符；短词（中文两字词最常见）走 LIKE
+      const longTerms = terms.filter((t) => t.length >= 3).slice(0, 4);
+      const shortTerms = terms.filter((t) => t.length < 3).slice(0, 6);
+      if (longTerms.length) push(searchMemories(characterId, longTerms.map((t) => `"${t.replace(/"/g, '')}"`).join(' OR ')));
+      for (const term of shortTerms) push(searchMemoriesLike(characterId, term));
+      // FTS 结果太少时，再用最长的两个词做一次 LIKE 补漏
+      if (seen.size < 5) {
+        for (const term of terms.filter((t) => t.length >= 2).sort((a, b) => b.length - a.length).slice(0, 2)) {
+          push(searchMemoriesLike(characterId, term));
+        }
+      }
     } catch { /* FTS 查询异常忽略 */ }
   }
 
@@ -145,4 +179,17 @@ export function deleteAllMemories(characterId) {
 }
 export function setPinned(characterId, id, pinned) {
   return setPinnedRow(characterId, id, pinned);
+}
+
+// 编辑记忆：内容变化时需要重算 embedding，否则语义检索会继续用旧向量。
+export async function updateMemory(characterId, id, patch) {
+  const cur = getMemory(characterId, id);
+  if (!cur) return null;
+  const contentChanged = typeof patch.content === 'string' && patch.content.trim() && patch.content.trim() !== cur.content;
+  const updated = updateMemoryRow(characterId, id, patch);
+  if (updated && contentChanged) {
+    const emb = await getEmbedding(updated.content).catch(() => null);
+    if (emb) db.prepare('UPDATE memories SET embedding=? WHERE id=?').run(vecToBuf(emb), id);
+  }
+  return updated;
 }

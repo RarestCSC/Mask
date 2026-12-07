@@ -23,25 +23,43 @@
 
 **4. 聊天交互**
 - 一对一多轮对话，**流式逐字响应**
-- **重新生成**最后一条回复
+- **停止生成**（中止上游后把已写出的内容照常保存）
+- **重新生成**：可对任意一条回复「从这条重新生成」，后续消息作废
+- **消息编辑**：任何消息可内联编辑；改用户消息可「保存并重新回复」
+- **自动续写**：模型被 `max_tokens` 截断时自动接着写（最多 2 段）
+- **拒答自动重试**：模型跳出角色道歉时自动重试最多 3 次
+- **朗读**：任意助手回复可 TTS 朗读（长文本自动分段）
 - 聊天中**随时切换角色**（角色切换弹窗）
 - 每个角色可选择气泡/剧情/视觉小说模式；文本回复按原文保留，语音合成单独分句
 - 支持角色背景图、表情立绘，以及有限标签的状态栏、数值进度条（不会执行角色回复里的 HTML）
 - 可在角色编辑中选择「沉浸式双栏」：桌面显示角色封面档案与剧情聊天，手机通过聊天顶部「角色资料」打开档案面板
+- **备用开场白可选**：新建会话时从 first_mes + alternate_greetings 里挑一条
 
 **5. 世界书（Lorebook）**
 - 关键词触发条目，对话命中时自动注入背景设定；启用/停用/优先级/深度/区分大小写
+- **常驻条目**（不看关键词始终注入）、**次级关键词**（必须同时命中）、**触发概率**、注入位置
+- 支持批量导入 SillyTavern 世界书 JSON（`POST /api/lorebook/:id/import`）
 
 **6. 界面风格（PC / 手机两套）**
-- **电脑端（macOS App）**：使用 **Electron 桌面应用**（`npm run desktop`），左侧为角色栏、右侧为聊天页，类似 Telegram Desktop；不再是浏览器访问。窗口为原生 macOS 风格（隐藏标题栏 + 红绿灯）。
-- **手机端（iPhone 浏览器）**：微信 / WeChat 风格消息列表首页（顶部「消息」标题 + 搜索 + 列表 + 底部 Tab：消息 / 角色 / 我），点击角色进入聊天页。
-- 支持明暗主题切换。
+- **电脑端（macOS / Windows App）**：使用 **Electron 桌面应用**（`npm run desktop`），左侧为角色栏、右侧为聊天页，类似 Telegram Desktop。窗口为原生 macOS 风格（隐藏标题栏 + 红绿灯）。
+- **手机端（iPhone 浏览器 / 添加到主屏）**：微信 / WeChat 风格消息列表首页（顶部「消息」标题 + 搜索 + 列表 + 底部 Tab：消息 / 角色 / 我），点击角色进入聊天页。
+- **PWA / 主屏模式**：`manifest.webmanifest` + `apple-mobile-web-app-*`，standalone 下用 `visualViewport` 驱动 `--app-height`，输入区不会被软键盘顶出屏幕；输入框字号锁 16px，避免 iOS 聚焦时自动放大把发送按钮挤出屏幕。
+- 支持明暗主题切换（设置 → 外观）。
 
 **7. 非功能**
 - 数据本地存储（SQLite 文件），角色间数据完全隔离
 - 首次升级既有数据库前自动保存 `mask.db.pre-migrations.bak`，随后应用版本化迁移
 - 模型无关：OpenAI 兼容（OpenAI / DeepSeek / 通义 / 本地等）+ Gemini，API Key 仅存本机
 - 启动时终端自动打印欢迎语与 **iPhone 局域网访问地址**（电脑端走 App，无需浏览器地址）
+- 设置页可 **测试对话连接 / 测试 Embedding**，并导出全部数据（JSON）或整库文件（mask.db）
+- 聊天记录只做摘要压缩，**不会删除任何历史消息**（prompt 侧按 token 预算裁剪窗口）
+
+**8. 成人向（NSFW）**
+- 仅对 `nsfw=1` 且 `minor=0` 的成年角色生效；`minor=1` 一律不放开（含生图 403），这是硬护栏
+- 四档强度：轻（暧昧张力）/ 中（挑逗不直白）/ 高（直白描写）/ 极限（完全露骨 + 反审查规则）
+- 全局称呼、词库（prefer / require）、全局行为指令；角色可另加自己的成人设定
+- 反软化：禁止用时间跳跃、场景切换、事后概述、省略号替代正在发生的描写
+- 拒绝自动重试 + 截断自动续写，见「聊天交互」
 
 ## 默认模型参数（需自行填写 API Key）
 
@@ -117,19 +135,24 @@ mask/
 │       ├── icon.png       # 应用图标（PNG，窗口与 dock 使用）
 │       └── icon.icns      # 应用图标（ICNS，macOS 打包使用）
 ├── server/
+│   ├── flags.js           # 启动参数 → 环境变量（--dev / --no-listen，跨平台脚本用）
 │   ├── index.js           # 入口：路由聚合 / 静态托管 / 监听 / 启动横幅 / 默认配置落库
 │   ├── config.js          # 路径与数据目录
 │   ├── db.js              # node:sqlite 连接与事务
-│   ├── db/migrations.js   # 版本化迁移（含 FTS5 触发器）
+│   ├── db/migrations.js   # 版本化迁移（v1–v10，含 FTS5 trigram 触发器）
 │   ├── db/repositories/   # 角色、会话消息、记忆、世界书、媒体数据访问
-│   ├── chat/              # 对话编排、上下文构建、文本切分
-│   ├── llm.js             # OpenAI/Gemini 流式对话 + 补全 + 默认配置
+│   ├── chat/              # 对话编排（续写/拒答重试/预算裁剪）、上下文构建、文本切分
+│   ├── llm.js             # OpenAI/Gemini 流式对话 + 补全 + 默认配置 + 超时/中止
 │   ├── embeddings.js      # OpenAI/Gemini 向量化 + 余弦
-│   ├── memoryEngine.js    # 抽取 / RRF 检索 / 锚定 / 摘要
+│   ├── memoryEngine.js    # 抽取 / RRF 检索 / 锚定 / 摘要 / 去重编辑
+│   ├── adultStyle.js      # 全局成人风格（四档强度 + 反软化规则）
+│   ├── card.js            # V1/V2/V3 角色卡解析与构建
+│   ├── cardFlags.js       # nsfw / minor 标记识别（导入与 AI 建档共用）
+│   ├── cardGenerator.js   # AI 生成 / 增量修改 / 扩写
 │   ├── png.js             # tEXt 读写 + CRC32 + 占位 PNG
-│   ├── card.js            # V1/V2 角色卡解析与构建
-│   └── routes/            # characters / chat / memory / lorebook / settings / cards
+│   └── routes/            # characters / chat / memory / lorebook / settings / cards / cardAI / images / voice / data
 └── client/                # React + Vite + Tailwind 前端
+    ├── public/manifest.webmanifest  # PWA（添加到主屏）
     └── src/
         ├── api.js, App.jsx, index.css (设计系统)
         ├── hooks/useMediaQuery.js
@@ -142,4 +165,5 @@ mask/
 - 当前为单机本地使用，局域网客户端需要一次性配对；配对令牌保存在本机数据目录。局域网 HTTP 无传输加密，使用语音及私密数据时请走 HTTPS 并先信任本机 CA。
 - Embedding 暂以 OpenAI 兼容 / Gemini / 硅基流动为主；可后续接入本地向量模型实现完全离线语义检索。
 - 世界书目前按最新用户消息匹配，可扩展为对最近若干轮上下文扫描。
-- 桌面 App 打包（`npm run pack:mac`）使用 `desktop/assets/icon.icns`；`npm run desktop` 开发模式使用 `desktop/assets/icon.png`。
+- 桌面 App 打包：`npm run pack:mac`（`desktop/assets/icon.icns`）/ `npm run pack:win`（`desktop/assets/icon.png`）；`npm run desktop` 开发模式使用 `desktop/assets/icon.png`。
+- 尚未实现：swipe 版本栈（重生成仍是替换）、分支树、群聊（`talkativeness` 已存字段未消费）、多 provider 抽象（TTS/ASR/识图/生图仍固定硅基流动）。

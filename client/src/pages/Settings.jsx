@@ -5,11 +5,18 @@ import { useToast } from '../components/Toast.jsx';
 import useUserProfile from '../hooks/useUserProfile.js';
 import Avatar from '../components/Avatar.jsx';
 import Icon from '../components/Icons.jsx';
+import { useTheme } from '../App.jsx';
 
-const DEF = { provider: 'openai', baseUrl: 'https://api.deepseek.com/v1', apiKey: '', model: 'deepseek-chat', temperature: 0.9, maxTokens: 2048, embProvider: 'openai', embBaseUrl: '', embApiKey: '', embModel: 'text-embedding-3-small', sfApiKey: '', ttsModel: 'FunAudioLLM/CosyVoice2-0.5B', ttsVoice: 'alex', asrModel: 'FunAudioLLM/SenseVoiceSmall', visionModel: 'Qwen/Qwen3-VL-8B-Instruct', imgModel: 'Qwen/Qwen-Image', nsfwImgApiKey: '', nsfwImgModel: 'nsfw', allowNsfwGen: false, adultStyle: { enabled: true, intensity: 'explicit', address: '', vocabulary: [], vocabularyMode: 'prefer', instructions: '' }, configuredKeys: {} };
+const DEF = { provider: 'openai', baseUrl: 'https://api.deepseek.com/v1', apiKey: '', model: 'deepseek-chat', temperature: 0.9, maxTokens: 2048, presencePenalty: 0, frequencyPenalty: 0, embProvider: 'openai', embBaseUrl: '', embApiKey: '', embModel: 'text-embedding-3-small', sfApiKey: '', ttsModel: 'FunAudioLLM/CosyVoice2-0.5B', ttsVoice: 'alex', asrModel: 'FunAudioLLM/SenseVoiceSmall', visionModel: 'Qwen/Qwen3-VL-8B-Instruct', imgModel: 'Qwen/Qwen-Image', nsfwImgApiKey: '', nsfwImgBaseUrl: 'https://stablediffusionapi.com/api/v4/dreambooth', nsfwImgModel: 'nsfw', allowNsfwGen: false, adultStyle: { enabled: true, intensity: 'explicit', address: '', vocabulary: [], vocabularyMode: 'prefer', instructions: '' }, configuredKeys: {} };
 
-function fileToPngDataUrl(file) {
-  return new Promise((resolve, reject) => {
+function formatBytes(n) {
+  if (!n) return '0 B';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function fileToPngDataUrl(file) {  return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
       const s = 512;
@@ -30,9 +37,38 @@ export default function Settings() {
   const navigate = useNavigate();
   const toast = useToast();
   const { profile, update: updateProfile } = useUserProfile();
+  const { theme, toggle: toggleTheme } = useTheme();
   const [cfg, setCfg] = useState(DEF);
   const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testingEmb, setTestingEmb] = useState(false);
+  const [testResult, setTestResult] = useState(null);
+  const [stats, setStats] = useState(null);
   const fileRef = useRef();
+
+  useEffect(() => {
+    api.dataStats().then(setStats).catch(() => {});
+  }, []);
+
+  const testModel = async () => {
+    setTesting(true); setTestResult(null);
+    try {
+      const r = await api.testConnection();
+      setTestResult({ ok: true, text: `连接成功 ${r.latencyMs}ms · ${r.model}` });
+    } catch (e) {
+      setTestResult({ ok: false, text: e.message });
+    } finally { setTesting(false); }
+  };
+
+  const testEmb = async () => {
+    setTestingEmb(true); setTestResult(null);
+    try {
+      const r = await api.testEmbedding();
+      setTestResult({ ok: true, text: `向量可用 ${r.latencyMs}ms · ${r.dim} 维` });
+    } catch (e) {
+      setTestResult({ ok: false, text: e.message });
+    } finally { setTestingEmb(false); }
+  };
 
   useEffect(() => {
     api.getSettings().then((s) => setCfg((c) => ({
@@ -105,6 +141,12 @@ export default function Settings() {
           </div>
         </div>
 
+        <div className="section-head"><div><div className="section-title">外观</div><div className="section-sub">本机与手机端同步</div></div></div>
+        <div className="section-head" style={{ justifyContent: 'flex-start', gap: 8 }}>
+          <button className={`btn btn-sm ${theme === 'light' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => theme !== 'light' && toggleTheme()}>☀️ 浅色</button>
+          <button className={`btn btn-sm ${theme === 'dark' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => theme !== 'dark' && toggleTheme()}>🌙 深色</button>
+        </div>
+
         <div className="section-head"><div><div className="section-title">模型设置</div><div className="section-sub">数据均仅保存在本机，不会上传</div></div></div>
 
         <div className="field"><label>模型服务商</label>
@@ -119,6 +161,15 @@ export default function Settings() {
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
           <div className="field" style={{ flex: 1, minWidth: 160 }}><label>温度 {cfg.temperature}</label><input type="range" min="0" max="2" step="0.1" value={cfg.temperature} onChange={(e) => set('temperature', parseFloat(e.target.value))} /></div>
           <div className="field" style={{ flex: 1, minWidth: 160 }}><label>最大输出 Token</label><input className="input" type="number" value={cfg.maxTokens} onChange={(e) => set('maxTokens', parseInt(e.target.value) || 2048)} /></div>
+        </div>
+        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+          <div className="field" style={{ flex: 1, minWidth: 140 }}><label>存在惩罚</label><input className="input" type="number" step="0.1" value={cfg.presencePenalty ?? 0} onChange={(e) => set('presencePenalty', parseFloat(e.target.value) || 0)} /><div className="field-hint">调高可减少复读</div></div>
+          <div className="field" style={{ flex: 1, minWidth: 140 }}><label>频率惩罚</label><input className="input" type="number" step="0.1" value={cfg.frequencyPenalty ?? 0} onChange={(e) => set('frequencyPenalty', parseFloat(e.target.value) || 0)} /></div>
+        </div>
+        <div className="section-head" style={{ justifyContent: 'flex-start', gap: 8, marginTop: 4 }}>
+          <button className="btn btn-sm" onClick={testModel} disabled={testing}>{testing ? '测试中…' : '测试对话连接'}</button>
+          <button className="btn btn-sm" onClick={testEmb} disabled={testingEmb}>{testingEmb ? '测试中…' : '测试 Embedding'}</button>
+          {testResult && <span className="field-hint" style={{ color: testResult.ok ? 'var(--accent-strong)' : 'var(--danger)' }}>{testResult.text}</span>}
         </div>
 
         <div className="section-title" style={{ fontSize: 19, marginTop: 26, marginBottom: 12 }}>记忆 / 向量（Embedding）</div>
@@ -148,6 +199,7 @@ export default function Settings() {
 
         <div className="section-title" style={{ fontSize: 19, marginTop: 26, marginBottom: 12 }}>NSFW 生图（可选）</div>
         <div className="field"><label>无审核生图 API Key（stablediffusionapi.com）</label><input className="input" type="password" value={cfg.nsfwImgApiKey} onChange={(e) => set('nsfwImgApiKey', e.target.value)} placeholder={cfg.configuredKeys.nsfwImgApiKey ? '已保存；留空则保持不变' : '留空则 NSFW 生图不可用'} /></div>
+        <div className="field"><label>无审核生图接口地址</label><input className="input" value={cfg.nsfwImgBaseUrl || ''} onChange={(e) => set('nsfwImgBaseUrl', e.target.value)} placeholder="https://stablediffusionapi.com/api/v4/dreambooth" /><div className="field-hint">换成自建 SD-WebUI / ComfyUI 桥时，按 OpenAI 兼容的 /images/generations 协议调用（地址不以 stablediffusionapi.com 时自动切换）。</div></div>
         <div className="field" style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <input id="allowNsfwGen" type="checkbox" checked={!!cfg.allowNsfwGen} onChange={(e) => set('allowNsfwGen', e.target.checked)} />
           <label htmlFor="allowNsfwGen" style={{ marginBottom: 0 }}>开启 NSFW 生图（仅对成年角色生效）</label>
@@ -163,10 +215,12 @@ export default function Settings() {
         </div>
         <div className="field"><label>成人强度</label>
           <select className="select" value={adultStyle.intensity || 'explicit'} onChange={(e) => setAdult('intensity', e.target.value)}>
-            <option value="suggestive">暧昧暗示</option>
-            <option value="explicit">露骨成人</option>
-            <option value="max">高欲望 / 强沉浸</option>
+            <option value="soft">轻：以情感与暧昧张力为主</option>
+            <option value="suggestive">中：有挑逗与身体接触，不写直白性行为</option>
+            <option value="explicit">高：直白描写性行为，不省略不跳切</option>
+            <option value="unfiltered">极限：完全露骨，允许粗俗词汇与强烈描写</option>
           </select>
+          <div className="field-hint">高档位会同时关闭「淡化 / 跳到事后 / 用省略号代替」这类收敛写法，并加入反审查规则。</div>
         </div>
         <div className="field"><label>全局称呼（可选）</label><input className="input" value={adultStyle.address || ''} onChange={(e) => setAdult('address', e.target.value)} placeholder="例如：爸爸（留空则遵循角色卡）" /></div>
         <div className="field"><label>表达偏好词库（每行一条，可留空）</label>
@@ -188,10 +242,24 @@ export default function Settings() {
           </div>
         )}
         <div className="field"><label>全局成人行为指令</label>
-          <textarea className="textarea" rows={5} value={adultStyle.instructions || ''} onChange={(e) => setAdult('instructions', e.target.value)} placeholder="明确同意后如何推进、语气、主动程度、边界等" />
+          <textarea className="textarea" rows={5} value={adultStyle.instructions || ''} onChange={(e) => setAdult('instructions', e.target.value)}
+            placeholder="留空则使用默认指令：双方均为成年人且自愿，不反复确认，直接写正在发生的事、动作与感官细节。"
+          />
+          <div className="field-hint">留空不会关闭成人风格，只会回落到默认指令。</div>
         </div>
 
         <button className="btn btn-primary" onClick={save} disabled={saving}>{saving ? '保存中…' : <><Icon name="check" size={15} /> 保存设置</>}</button>
+
+        <div className="section-title" style={{ fontSize: 19, marginTop: 30, marginBottom: 12 }}>数据</div>
+        <div className="field-hint" style={{ lineHeight: 1.6, marginBottom: 10 }}>
+          {stats ? `角色 ${stats.characters} · 会话 ${stats.conversations} · 消息 ${stats.messages} · 记忆 ${stats.memories} · 世界书 ${stats.lore}` : '统计加载中…'}
+          {stats ? <div style={{ marginTop: 4, opacity: 0.8 }}>数据库 {formatBytes(stats.dbBytes)} · 媒体 {formatBytes(stats.mediaBytes)}</div> : null}
+        </div>
+        <div className="section-head" style={{ justifyContent: 'flex-start', gap: 8 }}>
+          <a className="btn btn-sm" href={api.exportJsonUrl()} download>导出全部数据（JSON）</a>
+          <a className="btn btn-sm" href={api.exportDbUrl()} download>下载数据库文件</a>
+        </div>
+        <div className="field-hint" style={{ marginTop: 8 }}>下载的 mask.db 是完整数据库，替换到同一路径即可还原（先关掉服务）。</div>
 
         <div className="section-title" style={{ fontSize: 19, marginTop: 30, marginBottom: 12 }}>关于 Mask</div>
         <div className="field-hint" style={{ lineHeight: 1.6 }}>

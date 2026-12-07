@@ -1,6 +1,6 @@
 {
   "name": "mask",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "本地优先的 AI 角色扮演聊天系统（Mask）",
   "type": "module",
   "private": true,
@@ -8,14 +8,16 @@
   "scripts": {
     "dev": "concurrently -k -n server,client -c blue,magenta \"npm:dev:server\" \"npm:dev:client\"",
     "dev:ui": "cd client && npm run dev",
-    "dev:server": "FRONTEND_DEV=1 node --experimental-sqlite server/index.js",
+    "dev:server": "node --experimental-sqlite server/index.js --dev",
     "dev:client": "cd client && npm run dev",
     "install:all": "npm install && cd client && npm install",
     "build": "cd client && npm run build",
     "start": "node --experimental-sqlite server/index.js",
-    "test": "node --experimental-sqlite --test test/access-and-isolation.test.js test/adult-style.test.js test/card-features.test.js test/card-roundtrip.test.js test/card-text.test.js test/nsfw-adult.test.js test/migrations.test.js",
-    "desktop": "env -u ELECTRON_RUN_AS_NODE electron desktop/main.cjs",
-    "pack:mac": "npm run build && electron-packager . Mask --platform=darwin --arch=x64 --out=release --overwrite --icon=desktop/assets/icon.icns --asar=false --prune=true --ignore=client/src --ignore=client/node_modules --ignore=release --ignore=server/data --ignore=.git --ignore=.workbuddy --ignore=.DS_Store --ignore=node_modules/.cache"
+    "test": "node --experimental-sqlite --test test/adult-style.test.js test/card-features.test.js test/card-roundtrip.test.js test/card-text.test.js test/migrations.test.js test/nsfw-adult.test.js test/nsfw-regression.test.js test/chat-edit.test.js test/access-and-isolation.test.js",
+    "test:quick": "node --experimental-sqlite --test test/adult-style.test.js test/card-features.test.js test/card-text.test.js test/migrations.test.js test/nsfw-adult.test.js test/nsfw-regression.test.js",
+    "desktop": "electron desktop/main.cjs",
+    "pack:mac": "npm run build && electron-packager . Mask --platform=darwin --arch=x64 --out=release --overwrite --icon=desktop/assets/icon.icns --asar=false --prune=true --ignore=client/src --ignore=client/node_modules --ignore=release --ignore=server/data --ignore=.git --ignore=.workbuddy --ignore=.DS_Store --ignore=node_modules/.cache",
+    "pack:win": "npm run build && electron-packager . Mask --platform=win32 --arch=x64 --out=release --overwrite --icon=desktop/assets/icon.png --asar=false --prune=true --ignore=client/src --ignore=client/node_modules --ignore=release --ignore=server/data --ignore=.git --ignore=.workbuddy --ignore=.DS_Store --ignore=node_modules/.cache"
   },
   "dependencies": {
     "cors": "^2.8.5",

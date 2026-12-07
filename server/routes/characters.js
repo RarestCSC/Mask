@@ -31,9 +31,11 @@ function rowToChar(r) {
   if (r.voice) { try { voice = JSON.parse(r.voice); } catch { voice = null; } }
   let expressions = {};
   try { expressions = JSON.parse(r.expression_images || '{}'); } catch {}
+  let adult = null;
+  try { adult = r.adult ? JSON.parse(r.adult) : null; } catch { adult = null; }
   return { ...r, tags: JSON.parse(r.tags || '[]'), nsfw: !!r.nsfw, minor: !!r.minor, rich_ui: !!r.rich_ui,
     alternate_greetings: JSON.parse(r.alternate_greetings || '[]'),
-    expression_images: expressions, voice };
+    expression_images: expressions, voice, adult };
 }
 
 // 列表 + 搜索（附带该角色最新消息用于消息列表预览）
@@ -48,41 +50,67 @@ router.get('/:id', (req, res) => {
   res.json(rowToChar(r));
 });
 
+const boolOf = (v) => v === '1' || v === 'true' || v === true || v === 1;
+
+// 字段合并：只有请求里「明确提供」的字段才覆盖，未提供的沿用数据库原值。
+// 以前是全字段覆盖 + 缺省回 0，任何不带 minor/nsfw/adult 的局部更新都会
+// 静默把这些标记清掉（= 把受保护角色解锁、把成人设定抹掉）。
 function upsert(body, id, files = {}) {
-  const tags = Array.isArray(body.tags) ? JSON.stringify(body.tags) : (typeof body.tags === 'string' ? JSON.stringify(body.tags.split(',').map((s) => s.trim()).filter(Boolean)) : '[]');
-  const avatar = files.avatar?.[0] ? saveAvatar(files.avatar[0].buffer) : (body.avatar || null);
-  const background = files.background?.[0] ? saveBackground(files.background[0]) : (body.background || null);
+  const existing = id ? getCharacter(id) : null;
+  const has = (key) => Object.hasOwn(body, key);
+  const pick = (key, fallback) => (has(key) ? body[key] : (existing ? existing[key] : fallback));
+
+  let tags;
+  if (has('tags')) {
+    tags = Array.isArray(body.tags) ? JSON.stringify(body.tags)
+      : JSON.stringify(String(body.tags).split(',').map((s) => s.trim()).filter(Boolean));
+  } else {
+    tags = existing?.tags || '[]';
+  }
+
+  const avatar = files.avatar?.[0] ? saveAvatar(files.avatar[0].buffer) : pick('avatar', null);
+  const background = files.background?.[0] ? saveBackground(files.background[0]) : pick('background', null);
+
   const base = {
-    name: body.name || '未命名角色',
-    display_name: body.display_name || body.name || '',
+    name: pick('name', '') || '未命名角色',
+    display_name: has('display_name') ? (body.display_name || body.name || '') : (existing?.display_name || body.name || ''),
     avatar: avatar ?? null,
-    description: body.description || '',
-    personality: body.personality || '',
-    scenario: body.scenario || '',
-    first_mes: body.first_mes || '',
-    mes_example: body.mes_example || '',
-    creator: body.creator || '',
+    description: pick('description', '') || '',
+    personality: pick('personality', '') || '',
+    scenario: pick('scenario', '') || '',
+    first_mes: pick('first_mes', '') || '',
+    mes_example: pick('mes_example', '') || '',
+    creator: pick('creator', '') || '',
     tags,
-    spec: body.spec || 'v2',
-    talkativeness: parseFloat(body.talkativeness || 0.5),
-    nsfw: body.nsfw === '1' || body.nsfw === 'true' || body.nsfw === true || body.nsfw === 1 ? 1 : 0,
-    minor: body.minor === '1' || body.minor === 'true' || body.minor === true || body.minor === 1 ? 1 : 0,
-    voice: body.voice ? (typeof body.voice === 'string' ? body.voice : JSON.stringify(body.voice)) : null,
+    spec: pick('spec', 'v2') || 'v2',
+    talkativeness: parseFloat(pick('talkativeness', 0.5) || 0.5),
+    nsfw: has('nsfw') ? (boolOf(body.nsfw) ? 1 : 0) : (existing?.nsfw ?? 0),
+    minor: has('minor') ? (boolOf(body.minor) ? 1 : 0) : (existing?.minor ?? 0),
+    voice: has('voice') ? (body.voice ? (typeof body.voice === 'string' ? body.voice : JSON.stringify(body.voice)) : null) : (existing?.voice ?? null),
     background,
-    chat_mode: ['bubble', 'story', 'novel', 'immersive'].includes(body.chat_mode) ? body.chat_mode : 'bubble',
-    rich_ui: body.rich_ui === 'true' || body.rich_ui === true || body.rich_ui === '1' ? 1 : 0,
-    reply_language: ['auto', 'zh', 'en'].includes(body.reply_language) ? body.reply_language : 'auto',
-    system_prompt: body.system_prompt || '',
-    post_history_instructions: body.post_history_instructions || '',
-    alternate_greetings: typeof body.alternate_greetings === 'string' ? body.alternate_greetings : JSON.stringify(body.alternate_greetings || []),
-    expression_images: typeof body.expression_images === 'string' ? body.expression_images : JSON.stringify(body.expression_images || {}),
-    creator_notes: body.creator_notes || '',
+    chat_mode: ['bubble', 'story', 'novel', 'immersive'].includes(pick('chat_mode', 'bubble')) ? pick('chat_mode', 'bubble') : 'bubble',
+    rich_ui: has('rich_ui') ? (boolOf(body.rich_ui) ? 1 : 0) : (existing?.rich_ui ?? 0),
+    reply_language: ['auto', 'zh', 'en'].includes(pick('reply_language', 'auto')) ? pick('reply_language', 'auto') : 'auto',
+    system_prompt: pick('system_prompt', '') || '',
+    post_history_instructions: pick('post_history_instructions', '') || '',
+    alternate_greetings: has('alternate_greetings')
+      ? (typeof body.alternate_greetings === 'string' ? body.alternate_greetings : JSON.stringify(body.alternate_greetings || []))
+      : (existing?.alternate_greetings || '[]'),
+    expression_images: has('expression_images')
+      ? (typeof body.expression_images === 'string' ? body.expression_images : JSON.stringify(body.expression_images || {}))
+      : (existing?.expression_images || '{}'),
+    creator_notes: pick('creator_notes', '') || '',
     // Raw JSON 编辑器回传的完整原始卡片，未知字段靠它保住
-    raw_card: body.raw_data || body.raw_card || null,
-    adult: body.adult || null,
+    raw_card: has('raw_data') || has('raw_card') ? (body.raw_data || body.raw_card || null) : (existing?.raw_card ?? null),
+    // 成人向设定：可视化表单里没有这个字段，以前每次保存都会被清空
+    adult: has('adult') ? (body.adult || null) : (existing?.adult ?? null),
+    // 角色级采样参数（温度/最大输出/惩罚项/停止词）
+    params: has('params')
+      ? (body.params ? (typeof body.params === 'string' ? body.params : JSON.stringify(body.params)) : null)
+      : (existing?.params ?? null),
   };
   // raw_data 若为空字符串表示「清空」，与「未提供」区分开
-  if (body.raw_data === '' ) base.raw_card = null;
+  if (body.raw_data === '') base.raw_card = null;
   return saveCharacter(base, id);
 }
 
@@ -96,11 +124,11 @@ router.put('/:id', uploadImages, (req, res) => {
   const r = getCharacter(req.params.id);
   if (!r) return res.status(404).json({ error: '角色不存在' });
   const body = req.body || {};
-  if (!req.files?.avatar) body.avatar = r.avatar;
-  if (!req.files?.background && body.background === undefined) body.background = r.background;
+  // background === '' 表示「清除背景」；未提供则保留（upsert 已按 patch 语义处理）
+  const clearingBackground = !req.files?.background && body.background === '';
   const updated = upsert(body, req.params.id, req.files);
   if (req.files?.background && r.background) { try { fs.unlinkSync(path.join(BACKGROUNDS_DIR, r.background)); } catch {} }
-  if (!req.files?.background && body.background === '' && r.background) { try { fs.unlinkSync(path.join(BACKGROUNDS_DIR, r.background)); } catch {} }
+  if (clearingBackground && r.background) { try { fs.unlinkSync(path.join(BACKGROUNDS_DIR, r.background)); } catch {} }
   if (req.files?.avatar && r.avatar) { try { fs.unlinkSync(path.join(AVATARS_DIR, r.avatar)); } catch {} }
   res.json(rowToChar(updated));
 });
@@ -121,6 +149,19 @@ router.post('/:id/expressions', expressionUpload.single('image'), (req, res) => 
   images[expression] = file;
   saveCharacter({ ...character, expression_images: JSON.stringify(images), tags: character.tags || '[]' }, req.params.id);
   res.status(201).json({ expression, file });
+});
+
+// 删除某张表情立绘
+router.delete('/:id/expressions/:name', (req, res) => {
+  const character = getCharacter(req.params.id);
+  if (!character) return res.status(404).json({ error: '角色不存在' });
+  const name = String(req.params.name || '').toLowerCase();
+  const images = JSON.parse(character.expression_images || '{}');
+  if (!images[name]) return res.status(404).json({ error: '表情不存在' });
+  try { fs.unlinkSync(path.join(EXPRESSIONS_DIR, images[name])); } catch {}
+  delete images[name];
+  saveCharacter({ ...character, expression_images: JSON.stringify(images), tags: character.tags || '[]' }, req.params.id);
+  res.json({ ok: true });
 });
 
 // 删除角色（级联删除其对话/记忆/世界书）

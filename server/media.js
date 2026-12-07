@@ -66,42 +66,70 @@ async function genSiliconflow(prompt, negativePrompt, size) {
   return saveImage(Buffer.from(await imgRes.arrayBuffer()));
 }
 
-// NSFW 生图：stablediffusionapi.com 无审核通道
-async function genNsfw(prompt, negativePrompt) {
+// NSFW 生图：默认走 stablediffusionapi.com 的无审核通道；
+// 如果配置了其它地址（自建 SD-WebUI / ComfyUI 桥 / 任何 OpenAI 兼容生图服务），
+// 就按 OpenAI images/generations 的形状调用，方便彻底绕开云端审查。
+async function genNsfw(prompt, negativePrompt, size) {
   const cfg = getModelConfig();
   if (!cfg.nsfwImgApiKey) throw new Error('未配置 NSFW 生图 API Key');
-  const res = await fetch('https://stablediffusionapi.com/api/v4/dreambooth', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  const base = (cfg.nsfwImgBaseUrl || 'https://stablediffusionapi.com/api/v4/dreambooth').replace(/\/$/, '');
+  const [width, height] = String(size || '768x1024').split('x').map((n) => parseInt(n, 10) || 0);
+  const w = width || 768;
+  const h = height || 1024;
+
+  const isLegacy = /stablediffusionapi\.com/i.test(base);
+  let url = base;
+  let body;
+  if (isLegacy) {
+    body = {
       key: cfg.nsfwImgApiKey,
       model_id: cfg.nsfwImgModel || 'nsfw',
       prompt,
       negative_prompt: negativePrompt || null,
-      width: '512',
-      height: '768',
+      width: String(w),
+      height: String(h),
       samples: '1',
       num_inference_steps: '30',
       guidance_scale: '7.5',
       safety_checker: 'no',
-      enhance_prompt: 'yes',
+      enhance_prompt: 'no',
       seed: null,
-    }),
+    };
+  } else {
+    url = /\/images\/generations$/.test(base) ? base : `${base}/images/generations`;
+    body = {
+      model: cfg.nsfwImgModel || 'sd',
+      prompt,
+      negative_prompt: negativePrompt || undefined,
+      size: `${w}x${h}`,
+      n: 1,
+    };
+  }
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.nsfwImgApiKey}` },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(180000),
   });
   if (!res.ok) throw new Error(`NSFW 生图失败 ${res.status}: ${await res.text()}`);
   const data = await res.json();
-  let url = null;
-  if (Array.isArray(data.output)) url = data.output[0];
-  else if (typeof data.output === 'string') url = data.output;
-  else if (data.images?.[0]?.url) url = data.images[0].url;
-  if (!url) throw new Error('NSFW 生图失败：未返回图片');
-  const imgRes = await fetch(url);
+  let imgUrl = null;
+  if (Array.isArray(data.output)) imgUrl = data.output[0];
+  else if (typeof data.output === 'string') imgUrl = data.output;
+  else if (data.images?.[0]?.url) imgUrl = data.images[0].url;
+  else if (data.data?.[0]?.url) imgUrl = data.data[0].url;
+  else if (data.data?.[0]?.b64_json) {
+    return saveImage(Buffer.from(data.data[0].b64_json, 'base64'));
+  }
+  if (!imgUrl) throw new Error('NSFW 生图失败：未返回图片');
+  const imgRes = await fetch(imgUrl);
   if (!imgRes.ok) throw new Error('下载生成图失败');
   return saveImage(Buffer.from(await imgRes.arrayBuffer()));
 }
 
 // 生图统一入口
 export async function generateImage({ prompt, negativePrompt, nsfw = false, size }) {
-  if (nsfw) return genNsfw(prompt, negativePrompt);
+  if (nsfw) return genNsfw(prompt, negativePrompt, size);
   return genSiliconflow(prompt, negativePrompt, size);
 }

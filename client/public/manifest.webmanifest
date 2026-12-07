@@ -1,0 +1,26 @@
+{
+  "name": "Mask · 本地 AI 角色扮演",
+  "short_name": "Mask",
+  "description": "本地优先的 AI 角色扮演聊天系统",
+  "start_url": "/?desktop=0&standalone=1",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#111111",
+  "theme_color": "#1c1410",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "/icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

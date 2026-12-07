@@ -32,6 +32,7 @@ export default function CardAI() {
   const [card, setCard] = useState(null);
   const [raw, setRaw] = useState(null);
   const [edit, setEdit] = useState('');
+  const [createdId, setCreatedId] = useState(null);
 
   const run = async (fn, onOk) => {
     setBusy(true);
@@ -52,11 +53,15 @@ export default function CardAI() {
   const extract = () => run(() => api.aiExtract(text, ''));
 
   const applyEdit = () => run(() => api.aiModify({ card: raw, instruction: edit }));
+  // 扩写/简化：后端 /card-ai/expand 一直存在，前端从来没接过
+  const expand = (mode) => run(() => api.aiExpand({ card: raw, mode }));
 
   const instant = async () => {
+    if (createdId) { navigate(`/chat/${createdId}`); return; }
     setBusy(true);
     try {
       const r = await api.aiInstant(raw);
+      setCreatedId(r.id);
       toast(`已导入「${r.name}」`);
       navigate(`/chat/${r.id}`);
     } catch (e) {
@@ -66,9 +71,12 @@ export default function CardAI() {
   };
 
   const openEditor = async () => {
+    // 已经建过角色就直接进编辑器，避免同一张卡被建两遍
+    if (createdId) { navigate(`/editor/${createdId}`); return; }
     setBusy(true);
     try {
       const r = await api.aiInstant(raw);
+      setCreatedId(r.id);
       navigate(`/editor/${r.id}`);
     } catch (e) {
       toast(e.message, 'err');
@@ -171,6 +179,11 @@ export default function CardAI() {
                 <input className="input" style={{ flex: 1 }} value={edit} onChange={(e) => setEdit(e.target.value)}
                   placeholder="描述你想怎么改…" onKeyDown={(e) => { if (e.key === 'Enter' && edit.trim() && !busy) applyEdit(); }} />
                 <button className="btn btn-sm" disabled={busy || !edit.trim()} onClick={applyEdit}>修改</button>
+              </div>
+              <div className="section-head" style={{ marginTop: 8, justifyContent: 'flex-start', flexWrap: 'wrap' }}>
+                {[['enrich', '扩写细节'], ['world', '扩展世界观'], ['npc', '加 NPC'], ['greetings', '加开场白'], ['simplify', '简化']].map(([mode, label]) => (
+                  <button key={mode} className="btn btn-sm btn-ghost" disabled={busy} onClick={() => expand(mode)}>{label}</button>
+                ))}
               </div>
             </div>
 

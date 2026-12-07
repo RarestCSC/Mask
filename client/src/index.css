@@ -56,6 +56,18 @@
 
 html, body, #root { height: 100%; margin: 0; }
 
+/* iOS 添加到主屏（standalone）后：阻止整页被拖拽/缩放，
+   并允许用 --app-height 跟随 visualViewport（软键盘弹出时收缩，
+   否则输入框获得焦点后底部输入区会被顶到屏幕外）。 */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 body {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   background: var(--bg);
@@ -81,7 +93,11 @@ body {
 
 /* 手机端：整体纵向，main 占剩余空间，tabbar 固定在底部 */
 @media (max-width: 767px) {
-  .app-shell { flex-direction: column; }
+  /* 布局钉在视口上：iOS standalone 模式下 100% 高度链会带上状态栏和
+     主屏指示条，导致底部输入区被挤出屏幕。这里用 fixed + --app-height
+     （由 App.jsx 依据 visualViewport 写入）保证它永远等于可见高度。 */
+  body { position: fixed; inset: 0; width: 100%; }
+  .app-shell { flex-direction: column; height: var(--app-height, 100%); }
   .sidebar { display: none; }
   .main-area { width: 100%; flex: 1; min-height: 0; }
   .immersive-shell { padding: 0 !important; gap: 0 !important; }
@@ -91,6 +107,12 @@ body {
   .immersive-profile-details { padding: 28px 22px 22px !important; }
   .immersive-head-action span { display: none; }
   .immersive-shell .chat-head { padding-left: 12px !important; padding-right: 12px !important; }
+  /* 表单控件字号必须 ≥16px：iOS Safari 在 <16px 时会自动放大页面，
+     放大后 fixed 定位的输入区宽度仍是布局视口宽度 → 发送按钮被挤出屏幕。 */
+  .composer textarea,
+  .input,
+  .textarea,
+  .select { font-size: 16px; }
 }
 
 /* Electron 桌面端：顶部栏可被拖拽移动窗口；按钮不可拖拽 */
@@ -436,12 +458,17 @@ button:hover .avatar-mask { opacity: 1 !important; }
 .composer {
   display: flex; gap: 8px; align-items: flex-end;
   padding: 8px 12px;
+  padding-left: max(12px, env(safe-area-inset-left));
+  padding-right: max(12px, env(safe-area-inset-right));
   padding-bottom: max(8px, env(safe-area-inset-bottom));
   background: var(--glass); border-top: 1px solid var(--glass-border);
   backdrop-filter: blur(20px) saturate(180%);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
   flex-shrink: 0;
+  min-width: 0;
 }
+.composer > * { flex-shrink: 0; }
+.composer textarea { flex: 1 1 auto; min-width: 0; }
 .composer textarea {
   flex: 1; min-width: 0; font-family: inherit; font-size: 15px; line-height: 22px; resize: none;
   background: var(--surface); border: none; border-radius: 20px; padding: 9px 14px; color: var(--ink);
@@ -461,6 +488,19 @@ button:hover .avatar-mask { opacity: 1 !important; }
 .send-btn:hover { filter: brightness(1.05); }
 .send-btn:active { transform: scale(0.95); }
 .send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+/* 生成中的「停止」按钮：同一位置切换成方形停止符，避免布局跳动 */
+.send-btn-stop { background: var(--ink-soft); }
+.send-btn-stop .stop-square { width: 12px; height: 12px; border-radius: 3px; background: #fff; display: block; }
+
+/* 流式过程中的状态提示（自动续写 / 拒答重试） */
+.chat-notice {
+  align-self: center; margin: 0 auto 6px; padding: 5px 12px; border-radius: 999px;
+  background: var(--glass); border: 1px solid var(--glass-border); color: var(--ink-soft);
+  font-size: 12px; max-width: 92%; text-align: center;
+}
+/* 消息内联编辑 */
+.msg-edit { width: min(92vw, 560px); margin-top: 6px; }
+.msg-edit .textarea { min-height: 90px; font-size: 15px; }
 
 .composer-btn {
   width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0; border: none; cursor: pointer;
@@ -642,6 +682,35 @@ button:hover .avatar-mask { opacity: 1 !important; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+/* ===== 触屏与窄屏适配 ===== */
+/* 触屏没有 hover：消息操作按钮如果只在 :hover 显现，手机上就永远点不到 */
+@media (hover: none) {
+  .msg-actions { opacity: 1; }
+  .msg-actions .btn { min-width: 34px; min-height: 34px; }
+}
+
+/* 窄屏（iPhone SE / mini 竖屏）：压缩输入区，保证 图片+输入框+麦克风+发送 四个控件放得下 */
+@media (max-width: 420px) {
+  .composer {
+    gap: 5px;
+    padding-left: max(6px, env(safe-area-inset-left));
+    padding-right: max(6px, env(safe-area-inset-right));
+    padding-top: 6px;
+    padding-bottom: max(6px, env(safe-area-inset-bottom));
+  }
+  .composer-btn, .send-btn { width: 36px; height: 36px; }
+  .composer textarea { padding: 8px 11px; min-height: 38px; border-radius: 19px; }
+  .chat-head { padding-left: 8px; padding-right: 8px; gap: 6px; }
+  .chat-head .btn-icon { padding: 6px; }
+  .bubble.bot, .bubble.user { max-width: 86vw; }
+}
+
+/* 横屏/刘海屏：左右安全区 */
+@media (orientation: landscape) and (max-height: 480px) {
+  .chat-head { padding-top: max(6px, env(safe-area-inset-top)); }
+  .composer { padding-bottom: max(6px, env(safe-area-inset-bottom)); }
 }
 
 /* 滚动条 */

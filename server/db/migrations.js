@@ -154,6 +154,62 @@ const migrations = [
       if (!columns.has('adult')) db.exec('ALTER TABLE characters ADD COLUMN adult TEXT');
     },
   },
+  {
+    // 世界书补齐 SillyTavern 语义 + 角色级采样参数 + 会话开场白选择
+    version: 9, name: 'lorebook-and-params', run(db) {
+      const loreCols = new Set(db.prepare('PRAGMA table_info(lorebook)').all().map((row) => row.name));
+      const loreFields = {
+        constant: 'INTEGER DEFAULT 0',        // 常驻条目：不看关键词，始终注入
+        position: "TEXT DEFAULT 'before_char'", // before_char / after_char
+        role: "TEXT DEFAULT 'system'",
+        secondary_keys: 'TEXT',               // 次级关键词（JSON 数组）
+        scan_depth: 'INTEGER DEFAULT 4',
+        probability: 'INTEGER DEFAULT 100',
+      };
+      for (const [field, definition] of Object.entries(loreFields)) {
+        if (!loreCols.has(field)) db.exec(`ALTER TABLE lorebook ADD COLUMN ${field} ${definition}`);
+      }
+      const charCols = new Set(db.prepare('PRAGMA table_info(characters)').all().map((row) => row.name));
+      // 角色级采样参数：{ temperature, maxTokens, topP, presencePenalty, frequencyPenalty, stop[] }
+      if (!charCols.has('params')) db.exec('ALTER TABLE characters ADD COLUMN params TEXT');
+      const convCols = new Set(db.prepare('PRAGMA table_info(conversations)').all().map((row) => row.name));
+      // 备用开场白：0 = first_mes，1..n = alternate_greetings
+      if (!convCols.has('greeting_idx')) db.exec('ALTER TABLE conversations ADD COLUMN greeting_idx INTEGER DEFAULT 0');
+      // 消息级别的生成元信息（被截断 / 被判拒答 / 被编辑）
+      const msgCols = new Set(db.prepare('PRAGMA table_info(messages)').all().map((row) => row.name));
+      if (!msgCols.has('edited_at')) db.exec('ALTER TABLE messages ADD COLUMN edited_at INTEGER');
+    },
+  },
+  {
+    // 中文关键词检索：unicode61 会把一整句中文当成单个 token，
+    // 查询「咖啡」永远命中不了「用户喜欢喝黑咖啡」。改用 trigram 分词。
+    version: 10, name: 'memory-fts-trigram', run(db) {
+      db.exec(`
+        DROP TRIGGER IF EXISTS memories_ai;
+        DROP TRIGGER IF EXISTS memories_ad;
+        DROP TRIGGER IF EXISTS memories_au;
+        DROP TABLE IF EXISTS memories_fts;
+      `);
+      db.exec(`
+        CREATE VIRTUAL TABLE memories_fts USING fts5(
+          content, keywords, content='memories', content_rowid='id', tokenize='trigram'
+        );
+        CREATE TRIGGER memories_ai AFTER INSERT ON memories BEGIN
+          INSERT INTO memories_fts(rowid,content,keywords) VALUES(new.id,new.content,new.keywords);
+        END;
+        CREATE TRIGGER memories_ad AFTER DELETE ON memories BEGIN
+          INSERT INTO memories_fts(memories_fts,rowid,content,keywords)
+          VALUES('delete',old.id,old.content,old.keywords);
+        END;
+        CREATE TRIGGER memories_au AFTER UPDATE OF content,keywords ON memories BEGIN
+          INSERT INTO memories_fts(memories_fts,rowid,content,keywords)
+          VALUES('delete',old.id,old.content,old.keywords);
+          INSERT INTO memories_fts(rowid,content,keywords) VALUES(new.id,new.content,new.keywords);
+        END;
+      `);
+      db.prepare("INSERT INTO memories_fts(memories_fts) VALUES('rebuild')").run();
+    },
+  },
 ];
 
 export function migrate(db) {

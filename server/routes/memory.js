@@ -1,18 +1,28 @@
 // 记忆管理 API
 import express from 'express';
 import { getCharacter } from '../db/repositories/characters.js';
-import { listMemories, storeMemory, deleteMemory, deleteAllMemories, setPinned } from '../memoryEngine.js';
+import { listMemories, storeMemory, deleteMemory, deleteAllMemories, setPinned, updateMemory } from '../memoryEngine.js';
 
 const router = express.Router();
 
 router.get('/:characterId', (req, res) => res.json(listMemories(req.params.characterId)));
 
 router.post('/:characterId', async (req, res) => {
-  const { type = 'manual', content, keywords = [], pinned = 0 } = req.body;
+  const { type = 'manual', content, keywords = [], pinned = 0, importance } = req.body;
   if (!content) return res.status(400).json({ error: '内容不能为空' });
   if (!getCharacter(req.params.characterId)) return res.status(404).json({ error: '角色不存在' });
-  const id = await storeMemory(req.params.characterId, { type, content, keywords: Array.isArray(keywords) ? keywords : [], pinned });
+  const id = await storeMemory(req.params.characterId, {
+    type, content, keywords: Array.isArray(keywords) ? keywords : [], pinned,
+    importance: Number.isFinite(Number(importance)) ? Number(importance) : 0.6,
+  });
   res.status(201).json({ id });
+});
+
+// 编辑记忆内容（改完会重算向量）
+router.patch('/:characterId/:id', async (req, res) => {
+  const updated = await updateMemory(req.params.characterId, req.params.id, req.body || {});
+  if (!updated) return res.status(404).json({ error: '记忆不存在' });
+  res.json({ ...updated, keywords: JSON.parse(updated.keywords || '[]') });
 });
 
 router.post('/:characterId/:id/pin', (req, res) => {

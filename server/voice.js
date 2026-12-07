@@ -2,6 +2,7 @@
 import db from './db.js';
 import { SF_BASE, getSiliconflowKey, getModelConfig } from './llm.js';
 import { toWavIfNeeded } from './audio.js';
+import { splitTextSegments } from './chat/text.js';
 
 function sfKey() {
   const k = getSiliconflowKey();
@@ -47,6 +48,7 @@ export async function synthesize(text, voiceId, speed = 1) {
   const res = await fetch(`${SF_BASE}/audio/speech`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${sfKey()}`, 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(120000),
     body: JSON.stringify({
       model,
       input: text,
@@ -57,6 +59,21 @@ export async function synthesize(text, voiceId, speed = 1) {
   });
   if (!res.ok) throw new Error(`语音合成失败 ${res.status}: ${await res.text()}`);
   return Buffer.from(await res.arrayBuffer());
+}
+
+// 长文本合成：上游单次输入有上限，长回复必须分段再拼。
+// 分句复用 chat/text.js 的切分，避免在一句话中间断开。
+export async function synthesizeLong(text, voiceId, speed = 1, maxLen = 260) {
+  const src = String(text || '').trim();
+  if (!src) return Buffer.alloc(0);
+  if (src.length <= maxLen) return synthesize(src, voiceId, speed);
+  const segments = splitTextSegments(src, maxLen);
+  const chunks = [];
+  for (const seg of segments) {
+    if (!seg.trim()) continue;
+    chunks.push(await synthesize(seg, voiceId, speed));
+  }
+  return Buffer.concat(chunks);
 }
 
 // 自定义音色：上传参考音频 → 返回 uri（需 model/customName/text，参考音频 ≤30s）

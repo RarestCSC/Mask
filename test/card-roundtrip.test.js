@@ -102,8 +102,9 @@ test('未知字段与第三方扩展在导入导出往返后仍然保留', async
   assert.equal(d.character_book.entries.length, 2);
   assert.equal(d.character_book.entries[1].content, '雨夜是本作的重要时间节点。');
 
-  // 迁移与连接由 db.js 单例管理，测试结束不手动关闭（与其他用例一致）
-  fs.rmSync(dir, { recursive: true, force: true });
+  // 迁移与连接由 db.js 单例管理，测试结束不手动关闭（与其他用例一致）。
+  // Windows 上 SQLite 句柄可能还没释放，删目录会 EPERM，因此带重试并容忍失败。
+  try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* 临时目录，忽略 */ }
 });
 
 test('V1 扁平卡片导入导出保持扁平结构且不丢字段', async () => {

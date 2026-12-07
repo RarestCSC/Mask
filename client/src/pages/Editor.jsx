@@ -28,6 +28,24 @@ function fileToPng(file) {
 
 const EMPTY = { name: '', description: '', personality: '', scenario: '', first_mes: '', mes_example: '', creator: '', tags: '', talkativeness: 0.5, nsfw: false, minor: false, voice: null, chat_mode: 'bubble', rich_ui: false, reply_language: 'auto', background: '', system_prompt: '', post_history_instructions: '', alternate_greetings: [] };
 
+// character.adult 存的是 { text, json }；编辑器只需要可读文本
+function adultToText(adult) {
+  if (!adult) return '';
+  if (typeof adult === 'string') return adult;
+  if (typeof adult.text === 'string') return adult.text;
+  try { return JSON.stringify(adult.json ?? adult, null, 2); } catch { return ''; }
+}
+
+function parseParams(raw) {
+  let p = raw;
+  if (typeof p === 'string') { try { p = JSON.parse(p); } catch { p = null; } }
+  const out = { temperature: '', maxTokens: '', presencePenalty: '', frequencyPenalty: '' };
+  if (p && typeof p === 'object') {
+    for (const key of Object.keys(out)) if (p[key] != null) out[key] = String(p[key]);
+  }
+  return out;
+}
+
 export default function Editor() {
   const { id } = useParams();
   const location = useLocation();
@@ -43,27 +61,27 @@ export default function Editor() {
   const [rawOpen, setRawOpen] = useState(false);
   const [rawText, setRawText] = useState('');
   const [rawError, setRawError] = useState('');
+  const [adultText, setAdultText] = useState('');
+  const [params, setParams] = useState({ temperature: '', maxTokens: '', presencePenalty: '', frequencyPenalty: '' });
 
-  // 打开 Raw JSON：优先取导入时的原始卡片，取不到则用当前表单拼一份 V2
+  // 打开 Raw JSON：优先取导入时的原始卡片；取不到（手动新建 / 旧数据）就用当前表单拼一份 V2。
+  // 以前 404 会直接抛错进 catch，兜底逻辑永远执行不到。
   const openRaw = async () => {
     setRawError('');
-    try {
-      const r = id ? await api.characterRaw(id) : null;
-      setRawText(JSON.stringify(r || {
-        spec: 'chara_card_v2', spec_version: '2.0',
-        data: {
-          name: form.name, description: form.description, personality: form.personality,
-          scenario: form.scenario, first_mes: form.first_mes, mes_example: form.mes_example,
-          creator: form.creator, creator_notes: form.creator_notes || '',
-          system_prompt: form.system_prompt, post_history_instructions: form.post_history_instructions,
-          alternate_greetings: form.alternate_greetings, tags: (form.tags || '').split(',').map((s) => s.trim()).filter(Boolean),
-          extensions: { mask: { chat_mode: form.chat_mode, rich_ui: !!form.rich_ui, reply_language: form.reply_language } },
-        },
-      }, null, 2));
-      setRawOpen(true);
-    } catch (e) {
-      toast(e.message, 'err');
-    }
+    let remote = null;
+    if (id) { try { remote = await api.characterRaw(id); } catch { remote = null; } }
+    setRawText(JSON.stringify(remote || {
+      spec: 'chara_card_v2', spec_version: '2.0',
+      data: {
+        name: form.name, description: form.description, personality: form.personality,
+        scenario: form.scenario, first_mes: form.first_mes, mes_example: form.mes_example,
+        creator: form.creator, creator_notes: form.creator_notes || '',
+        system_prompt: form.system_prompt, post_history_instructions: form.post_history_instructions,
+        alternate_greetings: form.alternate_greetings, tags: (form.tags || '').split(',').map((s) => s.trim()).filter(Boolean),
+        extensions: { mask: { chat_mode: form.chat_mode, rich_ui: !!form.rich_ui, reply_language: form.reply_language } },
+      },
+    }, null, 2));
+    setRawOpen(true);
   };
 
   // 把 Raw JSON 解析结果合并进可视化表单（未知字段原样保留到 raw_card）
@@ -119,6 +137,8 @@ export default function Editor() {
     api.getCharacter(id).then((c) => {
       setForm({ ...EMPTY, ...c, tags: (c.tags || []).join(', ') });
       setExistingAvatar(c.avatar);
+      setAdultText(adultToText(c.adult));
+      setParams(parseParams(c.params));
     }).catch((e) => toast(e.message, 'err'));
   }, [id]);
 
@@ -212,13 +232,23 @@ export default function Editor() {
     setSaving(true);
     const fd = new FormData();
     Object.entries(form).forEach(([k, v]) => {
+      if (['adult', 'params', 'expression_images'].includes(k)) return;
       if (k === 'background' && backgroundFile) return;
       if (k === 'raw_data') { if (v) fd.append('raw_data', v); return; }
       if (k === 'tags') fd.append('tags', v);
       else if (k === 'voice') fd.append('voice', v ? JSON.stringify(v) : '');
-      else if (k === 'alternate_greetings' || k === 'expression_images') fd.append(k, JSON.stringify(v || (k === 'expression_images' ? {} : [])));
+      else if (k === 'alternate_greetings') fd.append(k, JSON.stringify(v || []));
       else fd.append(k, v);
     });
+    fd.append('expression_images', JSON.stringify(form.expression_images || {}));
+    // 成人向设定：以前编辑器没有这个字段，每次保存都会把它清空
+    fd.append('adult', adultText.trim() ? JSON.stringify({ text: adultText.trim() }) : '');
+    // 角色级采样参数：清空则回落到全局设置
+    const cleanParams = {};
+    for (const [k, v] of Object.entries(params)) {
+      if (String(v).trim() !== '' && Number.isFinite(Number(v))) cleanParams[k] = Number(v);
+    }
+    if (Object.keys(cleanParams).length) fd.append('params', JSON.stringify(cleanParams));
     if (avatarChanged && avatarFile) fd.append('avatar', avatarFile);
     if (backgroundFile) fd.append('background', backgroundFile);
     try {
@@ -226,6 +256,18 @@ export default function Editor() {
       toast(id ? '已保存' : '角色已创建');
       navigate(`/chat/${saved.id}`);
     } catch (e) { toast(e.message, 'err'); } finally { setSaving(false); }
+  };
+
+  const removeExpression = async (name) => {
+    if (!id) return;
+    try {
+      await api.deleteExpression(id, name);
+      setForm((cur) => {
+        const next = { ...(cur.expression_images || {}) };
+        delete next[name];
+        return { ...cur, expression_images: next };
+      });
+    } catch (e) { toast(e.message, 'err'); }
   };
 
   const preview = avatarChanged && avatarFile ? URL.createObjectURL(avatarFile) : avatarUrl(existingAvatar);
@@ -295,7 +337,13 @@ export default function Editor() {
       <div className="field"><label>角色表情立绘（保存角色后可上传）</label>
         <div className="field-hint">例如 joy、sad、angry；模型可输出 [expression=joy] 切换画面。</div>
         {id && <>
-          <div className="expression-thumbs">{Object.entries(form.expression_images || {}).map(([name, file]) => <div key={name}><img src={expressionUrl(file)} alt={name} /><span>{name}</span></div>)}</div>
+          <div className="expression-thumbs">{Object.entries(form.expression_images || {}).map(([name, file]) => (
+            <div key={name}>
+              <img src={expressionUrl(file)} alt={name} />
+              <span>{name}</span>
+              <button type="button" className="btn btn-sm btn-ghost" style={{ fontSize: 11, padding: '2px 6px' }} onClick={() => removeExpression(name)}>删除</button>
+            </div>
+          ))}</div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <input className="input" style={{ width: 130 }} value={expressionName} onChange={(e) => setExpressionName(e.target.value)} aria-label="表情名称" />
             <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(e) => setExpressionFile(e.target.files?.[0] || null)} />
@@ -321,6 +369,40 @@ export default function Editor() {
       <div className="field" style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
         <input id="minor" type="checkbox" checked={!!form.minor} onChange={(e) => set('minor', e.target.checked)} />
         <label htmlFor="minor" style={{ marginBottom: 0 }}>未成年角色（禁止生图与 NSFW）</label>
+      </div>
+      {form.minor && (
+        <div className="field-hint" style={{ color: '#e5484d', marginBottom: 12 }}>
+          该角色被标记为未成年：所有成人内容都会被强制关闭，生图也会被拒绝。确认是成年角色请取消勾选。
+        </div>
+      )}
+
+      {!!form.nsfw && !form.minor && (
+        <div className="field">
+          <label>成人向设定（仅此角色，可留空）</label>
+          <textarea className="textarea" rows={5} value={adultText} onChange={(e) => setAdultText(e.target.value)}
+            placeholder={'写在角色卡之外、只对这个角色生效的成人设定。例如：\n偏好：慢热、语言挑逗\n禁止：公开场合\n关系进展：从陌生到亲密按剧情推进'}
+          />
+          <div className="field-hint">这段会紧跟在全局成人风格之后注入，优先级按「角色卡 &gt; 本段 &gt; 全局风格」处理。留空则只用全局风格与卡片设定。</div>
+        </div>
+      )}
+
+      <div className="field">
+        <label>采样参数（留空则使用全局设置）</label>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {[
+            ['temperature', '温度', '0.1'],
+            ['maxTokens', '最大输出', '100'],
+            ['presencePenalty', '存在惩罚', '0.1'],
+            ['frequencyPenalty', '频率惩罚', '0.1'],
+          ].map(([key, label, step]) => (
+            <label key={key} style={{ flex: '1 1 120px', minWidth: 110, display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+              <span style={{ color: 'var(--ink-soft)' }}>{label}</span>
+              <input className="input" type="number" step={step} value={params[key]}
+                onChange={(e) => setParams((p) => ({ ...p, [key]: e.target.value }))} placeholder="默认" />
+            </label>
+          ))}
+        </div>
+        <div className="field-hint">长场景建议把「最大输出」调到 4096 以上，否则会被截断（截断时也会自动续写）。</div>
       </div>
 
       <div className="field">

@@ -49,6 +49,25 @@ export function deleteMessage(conversationId, messageId) {
 export function recentMessages(id, limit) {
   return db.prepare('SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at DESC,rowid DESC LIMIT ?').all(id, limit).reverse();
 }
+export const getMessage = (conversationId, id) =>
+  db.prepare('SELECT rowid AS rowid, * FROM messages WHERE conversation_id=? AND id=?').get(conversationId, id);
+
+export function updateMessage(conversationId, id, content) {
+  const row = getMessage(conversationId, id);
+  if (!row) return null;
+  db.prepare('UPDATE messages SET content=?, edited_at=? WHERE id=? AND conversation_id=?').run(content, Date.now(), id, conversationId);
+  return getMessage(conversationId, id);
+}
+
+// 删除某条消息之后（不含）的全部消息，用于「从这条重来 / 改完重发」
+export function deleteMessagesAfter(conversationId, id) {
+  const row = getMessage(conversationId, id);
+  if (!row) return 0;
+  const changed = db.prepare(`DELETE FROM messages WHERE conversation_id=? AND (created_at > ? OR (created_at = ? AND rowid > ?))`)
+    .run(conversationId, row.created_at, row.created_at, row.rowid).changes;
+  syncConversation(conversationId);
+  return changed;
+}
 export function keepRecentMessages(id, limit) {
   transaction(() => {
     db.prepare(`DELETE FROM messages WHERE conversation_id=? AND id NOT IN (

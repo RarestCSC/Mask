@@ -15,6 +15,7 @@ export default function Memory() {
   const [character, setCharacter] = useState(null);
   const [items, setItems] = useState([]);
   const [form, setForm] = useState({ type: 'fact', content: '', keywords: '' });
+  const [editing, setEditing] = useState(null);   // { id, type, content, importance }
   const [confirmState, setConfirmState] = useState(null);
 
   const load = () => api.listMemories(id).then(setItems).catch((e) => toast(e.message, 'err'));
@@ -33,6 +34,16 @@ export default function Memory() {
   };
 
   const pin = (m) => api.pinMemory(id, m.id, !m.pinned).then(() => load()).catch((e) => toast(e.message, 'err'));
+
+  const saveEdit = async () => {
+    if (!editing?.content?.trim()) { toast('内容不能为空', 'err'); return; }
+    try {
+      await api.editMemory(id, editing.id, { content: editing.content.trim(), type: editing.type, importance: editing.importance });
+      setEditing(null);
+      toast('已保存');
+      load();
+    } catch (e) { toast(e.message, 'err'); }
+  };
   const del = (m) => setConfirmState({
     title: '删除记忆', message: '删除这条记忆？', confirmText: '删除', danger: true,
     onConfirm: () => { setConfirmState(null); api.deleteMemory(id, m.id).then(load).catch((e) => toast(e.message, 'err')); },
@@ -77,11 +88,32 @@ export default function Memory() {
             <div key={m.id} className={`list-item ${m.pinned ? 'pinned' : ''}`}>
               <span className={`pill pill-${m.type}`}>{m.type}</span>
               <div style={{ flex: 1 }}>
-                <div style={{ lineHeight: 1.55 }}>{m.content}</div>
-                {m.keywords?.length > 0 && <div style={{ marginTop: 6 }}>{m.keywords.map((k) => <span key={k} className="tag" style={{ marginRight: 5 }}>#{k}</span>)}</div>}
-                <div className="field-hint" style={{ marginTop: 4 }}>{m.source === 'auto' ? '自动抽取' : '手动'} · 重要度 {m.importance?.toFixed?.(1) ?? m.importance}</div>
+                {editing?.id === m.id ? (
+                  <>
+                    <textarea className="textarea" style={{ minHeight: 60 }} value={editing.content}
+                      onChange={(e) => setEditing({ ...editing, content: e.target.value })} />
+                    <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <select className="select" style={{ width: 'auto' }} value={editing.type} onChange={(e) => setEditing({ ...editing, type: e.target.value })}>
+                        {TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                      </select>
+                      <label style={{ fontSize: 12, color: 'var(--ink-soft)' }}>重要度
+                        <input className="input" type="number" min="0" max="1" step="0.1" style={{ width: 80, marginLeft: 6 }}
+                          value={editing.importance} onChange={(e) => setEditing({ ...editing, importance: parseFloat(e.target.value) })} />
+                      </label>
+                      <button className="btn btn-sm btn-ghost" onClick={() => setEditing(null)}>取消</button>
+                      <button className="btn btn-sm btn-primary" onClick={saveEdit}>保存</button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div style={{ lineHeight: 1.55 }}>{m.content}</div>
+                    {m.keywords?.length > 0 && <div style={{ marginTop: 6 }}>{m.keywords.map((k) => <span key={k} className="tag" style={{ marginRight: 5 }}>#{k}</span>)}</div>}
+                    <div className="field-hint" style={{ marginTop: 4 }}>{m.source === 'auto' ? '自动抽取' : '手动'} · 重要度 {m.importance?.toFixed?.(1) ?? m.importance}</div>
+                  </>
+                )}
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <button className="btn btn-icon btn-ghost btn-sm" title="编辑" onClick={() => setEditing({ id: m.id, type: m.type, content: m.content, importance: m.importance ?? 0.5 })}><Icon name="edit" size={15} /></button>
                 <button className="btn btn-icon btn-ghost btn-sm" title={m.pinned ? '取消锚定' : '锚定（始终注入）'} onClick={() => pin(m)} style={{ color: m.pinned ? 'var(--accent-strong)' : '' }}><Icon name="pin" size={15} /></button>
                 <button className="btn btn-icon btn-ghost btn-sm" title="删除" onClick={() => del(m)}><Icon name="trash" size={15} /></button>
               </div>

@@ -97,15 +97,23 @@ export default function Chat() {
   const [genOpen, setGenOpen] = useState(false);
   const [genPrompt, setGenPrompt] = useState('');
   const [genNsfw, setGenNsfw] = useState(false);
+  const [genSize, setGenSize] = useState('1024x1024');
   const [genLoading, setGenLoading] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [confirmState, setConfirmState] = useState(null);
+  const [notice, setNotice] = useState('');
+  const [editing, setEditing] = useState(null);   // { id, content }
+  const [greetingOpen, setGreetingOpen] = useState(false);
+  const [greetings, setGreetings] = useState([]);
+  const [speaking, setSpeaking] = useState(null);
   const { profile } = useUserProfile();
   const recorder = useMediaRecorder();
   const bottomRef = useRef();
   const textRef = useRef();
   const fileInputRef = useRef();
+  const abortRef = useRef(null);
+  const audioRef = useRef(null);
   useEffect(() => { if (recorder.error) toast(recorder.error, 'err'); }, [recorder.error]);
   useSwipeBack(() => navigate('/'));
 
@@ -134,8 +142,9 @@ export default function Chat() {
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, streaming]);
 
-  const send = (regenerate = false) => {
+  const send = (regenerate = false, opts = {}) => {
     if (streaming) return;
+    if (opts.regenerateFrom) { streamChat('', { regenerateFrom: opts.regenerateFrom }); return; }
     if (!regenerate) {
       const text = input.trim();
       if (!text) return;
@@ -147,17 +156,27 @@ export default function Chat() {
       }
       setMessages((ms) => [...ms, { id: 'u' + Date.now(), role: 'user', content: text, created_at: Date.now() }]);
       setInput('');
+      if (textRef.current) { textRef.current.style.height = 'auto'; }
       streamChat(text);
     } else {
-      streamChat('', true);
+      streamChat('', { regenerate: true });
     }
   };
 
-  const streamChat = (text, regenerate = false, images = null, voice = null) => {
+  const stopStream = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+  };
+
+  const streamChat = (text, opts = {}) => {
+    const { regenerate = false, regenerateFrom = null, images = null, voice = null, greetingIdx } = opts;
     setStreaming(true);
+    setNotice('');
     setMessages((ms) => [...ms, { id: 'tmp', role: 'assistant', content: '', _ph: true }]);
     let acc = '';
     let activeConvId = convId;
+    const controller = new AbortController();
+    abortRef.current = controller;
     const refreshMessages = () => {
       if (!activeConvId) return;
       api.getMessages(activeConvId).then((items) => {
@@ -165,33 +184,51 @@ export default function Chat() {
       }).catch(() => {});
     };
     chatStream(
-      { conversation_id: convId, character_id: characterId, message: text, regenerate, images, voice },
+      { conversation_id: convId, character_id: characterId, message: text, regenerate, regenerateFrom, images, voice, greetingIdx, signal: controller.signal },
       {
-        onConv: (id) => { activeConvId = id; setConvId(id); localStorage.setItem(`mask:lastConv:${characterId}`, id); },
-        onToken: (t) => { acc += t; setMessages((ms) => ms.map((m) => (m.id === 'tmp' ? { ...m, content: acc } : m))); },
+        onConv: (id) => {
+          activeConvId = id;
+          setConvId(id);
+          localStorage.setItem(`mask:lastConv:${characterId}`, id);
+        },
+        onReset: () => { acc = ''; setMessages((ms) => ms.map((m) => (m.id === 'tmp' ? { ...m, content: '', _ph: true } : m))); },
+        onNotice: (msg) => setNotice(msg),
+        onToken: (t) => {
+          acc += t;
+          setMessages((ms) => ms.map((m) => (m.id === 'tmp' ? { ...m, content: acc, _ph: false } : m)));
+        },
         onDone: (payload) => {
           const list = Array.isArray(payload) ? payload : (payload ? [payload] : []);
           setMessages((ms) => {
             const kept = ms.filter((m) => m.id !== 'tmp');
-            list.forEach((msg, i) => kept.push({ ...msg, meta: safeMeta(msg.meta), _last: i === list.length - 1 }));
+            list.forEach((msg) => kept.push({ ...msg, meta: safeMeta(msg.meta) }));
             return kept;
           });
           setStreaming(false);
+          setNotice('');
+          abortRef.current = null;
           loadConvs();
           refreshMessages();
         },
         onMemory: (cnt) => { if (cnt) toast(`已自动记住 ${cnt} 条新记忆`); },
         onError: (err) => {
           toast(err, 'err');
+          // 把用户刚输入的内容放回输入框，别让人重打一遍
+          if (text && !regenerate && !regenerateFrom) setInput((cur) => (cur ? cur : text));
           setMessages((ms) => ms.filter((m) => m.id !== 'tmp'));
           setStreaming(false);
+          setNotice('');
+          abortRef.current = null;
           refreshMessages();
         },
       }
     ).catch((e) => {
+      if (e?.name === 'AbortError') return;
       toast(e.message, 'err');
       setMessages((ms) => ms.filter((m) => m.id !== 'tmp'));
       setStreaming(false);
+      setNotice('');
+      abortRef.current = null;
       refreshMessages();
     });
   };
@@ -241,7 +278,7 @@ export default function Chat() {
     try {
       const up = await api.uploadImage(file);
       setMessages((ms) => ms.map((m) => m.id === tmpId ? { ...m, meta: { ...m.meta, file: up.file, mime: up.mime } } : m));
-      streamChat('', false, [{ file: up.file, mime: up.mime }]);
+      streamChat('', { images: [{ file: up.file, mime: up.mime }] });
     } catch (e) {
       toast(e.message, 'err');
       setMessages((ms) => ms.filter((m) => m.id !== tmpId));
@@ -272,7 +309,7 @@ export default function Chat() {
     try {
       const up = await api.uploadAudio(blob);
       setMessages((ms) => ms.map((m) => m.id === tmpId ? { ...m, content: up.text || '[语音]', meta: { ...m.meta, file: up.file } } : m));
-      streamChat(up.text || '', false, null, { file: up.file, mime: up.mime || blob.type, dur });
+      streamChat(up.text || '', { voice: { file: up.file, mime: up.mime || blob.type, dur } });
     } catch (e) {
       toast(e.message, 'err');
       setMessages((ms) => ms.filter((m) => m.id !== tmpId));
@@ -283,12 +320,64 @@ export default function Chat() {
     if (genLoading) return;
     setGenLoading(true);
     try {
-      const r = await api.generateImage(characterId, convId, genPrompt.trim() || null, genNsfw);
-      setMessages((ms) => [...ms, { ...r.message, meta: safeMeta(r.message.meta), _last: true }]);
+      const r = await api.generateImage(characterId, convId, genPrompt.trim() || null, genNsfw, genSize);
+      if (r.conversation_id && r.conversation_id !== convId) {
+        setConvId(r.conversation_id);
+        localStorage.setItem(`mask:lastConv:${characterId}`, r.conversation_id);
+        loadConvs();
+      }
+      setMessages((ms) => [...ms, { ...r.message, meta: safeMeta(r.message.meta) }]);
       setGenPrompt('');
       setGenOpen(false);
       toast('图片已生成');
     } catch (e) { toast(e.message, 'err'); } finally { setGenLoading(false); }
+  };
+
+  // 朗读某条回复：后端 /api/voice/tts 一直存在，但前端从未接过
+  const speak = async (m) => {
+    if (speaking === m.id) { audioRef.current?.pause(); audioRef.current = null; setSpeaking(null); return; }
+    try {
+      const r = await api.tts(m.content, characterId);
+      audioRef.current?.pause();
+      const audio = new Audio(r.url);
+      audioRef.current = audio;
+      setSpeaking(m.id);
+      audio.onended = () => setSpeaking(null);
+      audio.onerror = () => setSpeaking(null);
+      audio.play();
+    } catch (e) { toast(e.message, 'err'); setSpeaking(null); }
+  };
+
+  const startEdit = (m) => setEditing({ id: m.id, content: m.content || '' });
+
+  const saveEdit = async (m) => {
+    const content = (editing?.content || '').trim();
+    if (!content) return;
+    try {
+      await api.editMessage(convId, m.id, content);
+      setMessages((ms) => ms.map((x) => (x.id === m.id ? { ...x, content } : x)));
+      setEditing(null);
+      if (m.role === 'user') {
+        // 改完用户消息 → 从这条重新生成（后面的回复全部作废）
+        send(false, { regenerateFrom: m.id });
+      }
+    } catch (e) { toast(e.message, 'err'); }
+  };
+
+  const openNewConversation = async () => {
+    try {
+      const list = await api.greetings(characterId);
+      if (list.length <= 1) { openConv(null); return; }
+      setGreetings(list);
+      setGreetingOpen(true);
+    } catch { openConv(null); }
+  };
+
+  const startWithGreeting = (idx) => {
+    setGreetingOpen(false);
+    setConvId(null);
+    setMessages([]);
+    streamChat('', { greetingIdx: idx });
   };
 
   const copyMessage = (text) => {
@@ -399,10 +488,28 @@ export default function Chat() {
                       {!isImage && m.type !== 'voice' && m.content && (
                         <button className="btn btn-icon btn-ghost btn-sm" title="复制" onClick={() => copyMessage(m.content)}><Icon name="copy" size={14} /></button>
                       )}
+                      {!isImage && m.type !== 'voice' && m.content && (
+                        <button className="btn btn-icon btn-ghost btn-sm" title="编辑" onClick={() => startEdit(m)}><Icon name="edit" size={14} /></button>
+                      )}
+                      {m.role === 'assistant' && m.content && (
+                        <button className={`btn btn-icon btn-ghost btn-sm${speaking === m.id ? ' recording' : ''}`} title={speaking === m.id ? '停止朗读' : '朗读'} onClick={() => speak(m)}><Icon name="play" size={14} /></button>
+                      )}
                       {m.role === 'assistant' && (
-                        <button className="btn btn-icon btn-ghost btn-sm" title="重新生成" disabled={streaming} onClick={() => send(true)}><Icon name="refresh" size={14} /></button>
+                        <button className="btn btn-icon btn-ghost btn-sm" title="从这条重新生成" disabled={streaming} onClick={() => send(false, { regenerateFrom: m.id })}><Icon name="refresh" size={14} /></button>
                       )}
                       <button className="btn btn-icon btn-ghost btn-sm" title="删除" onClick={() => deleteMessage(m.id)}><Icon name="trash" size={14} /></button>
+                    </div>
+                  )}
+                  {editing?.id === m.id && (
+                    <div className="msg-edit">
+                      <textarea className="textarea" value={editing.content} autoFocus
+                        onChange={(e) => setEditing({ ...editing, content: e.target.value })} />
+                      <div className="section-head" style={{ marginTop: 6, justifyContent: 'flex-end' }}>
+                        <button className="btn btn-sm btn-ghost" onClick={() => setEditing(null)}>取消</button>
+                        <button className="btn btn-sm btn-primary" onClick={() => saveEdit(m)}>
+                          {m.role === 'user' ? '保存并重新回复' : '保存'}
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -412,12 +519,19 @@ export default function Chat() {
         })}
         <div ref={bottomRef} />
       </div>
+      {notice && <div className="chat-notice">{notice}</div>}
 
       <div className="composer">
         <button className="composer-btn" onClick={() => fileInputRef.current?.click()} disabled={streaming} aria-label="发送图片"><Icon name="image" size={22} /></button>
         <textarea ref={textRef} rows={1} value={input} title="输入 @记住：xxx 可让角色记住" placeholder={recorder.recording ? '录音中，再次点击麦克风结束发送…' : '说点什么…'} onChange={(e) => { setInput(e.target.value); autoGrow(e.target); }} onKeyDown={onKey} />
         <button className={`composer-btn${recorder.recording ? ' recording' : ''}`} onClick={toggleVoice} disabled={streaming} aria-label="语音"><Icon name="mic" size={22} /></button>
-        <button className="send-btn" onClick={() => send()} disabled={streaming || !input.trim()} aria-label="发送"><Icon name="send" size={20} /></button>
+        {streaming ? (
+          <button className="send-btn send-btn-stop" onClick={stopStream} aria-label="停止生成">
+            <span className="stop-square" />
+          </button>
+        ) : (
+          <button className="send-btn" onClick={() => send()} disabled={!input.trim()} aria-label="发送"><Icon name="send" size={20} /></button>
+        )}
         <input ref={fileInputRef} type="file" accept="image/*" hidden onChange={onPickImage} />
       </div>
 
@@ -429,7 +543,7 @@ export default function Chat() {
             一个角色可以有多个互不干扰的会话。
           </div>
           <button className="btn btn-primary" style={{ width: '100%', marginBottom: 12 }}
-            onClick={() => { setSessionOpen(false); openConv(null); }}>
+            onClick={() => { setSessionOpen(false); openNewConversation(); }}>
             ＋ 新建会话
           </button>
           {conversations.length === 0 && <div className="field-hint">还没有会话</div>}
@@ -523,11 +637,33 @@ export default function Chat() {
         </Modal>
       )}
 
+      {greetingOpen && (
+        <Modal title="选择开场白" onClose={() => setGreetingOpen(false)}>
+          <div className="field-hint" style={{ marginBottom: 10 }}>这个角色有多条开场白，选一条开始（之后也能在会话管理里新建）。</div>
+          {greetings.map((g, i) => (
+            <button key={i} className="list-item" style={{ width: '100%', textAlign: 'left', cursor: 'pointer' }}
+              onClick={() => startWithGreeting(i)}>
+              <div style={{ flex: 1, whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>{g.length > 220 ? g.slice(0, 220) + '…' : g}</div>
+            </button>
+          ))}
+        </Modal>
+      )}
+
       {genOpen && (
         <Modal title="生成图片" onClose={() => setGenOpen(false)}>
           <div className="field">
             <label>图片描述（可留空，将根据人设与对话自动生成）</label>
             <textarea className="textarea" value={genPrompt} onChange={(e) => setGenPrompt(e.target.value)} placeholder="例如：她在月光下的海边回头微笑…" />
+          </div>
+          <div className="field">
+            <label>尺寸</label>
+            <select className="select" value={genSize} onChange={(e) => setGenSize(e.target.value)}>
+              <option value="1024x1024">1:1 方形 1024</option>
+              <option value="832x1216">2:3 竖图</option>
+              <option value="1216x832">3:2 横图</option>
+              <option value="768x1024">3:4 竖图（小）</option>
+              <option value="1024x768">4:3 横图（小）</option>
+            </select>
           </div>
           {character.nsfw && !character.minor && (
             <div className="field" style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
