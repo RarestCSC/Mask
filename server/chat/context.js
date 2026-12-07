@@ -1,7 +1,8 @@
-import { getCharacter } from '../db/repositories/characters.js';
+﻿import { getCharacter } from '../db/repositories/characters.js';
 import { activeLore } from '../db/repositories/lorebook.js';
 import { normalizeAdult } from '../card.js';
 import { buildAdultStylePrompt, normalizeAdultStyle } from '../adultStyle.js';
+import { applyMacros } from './macros.js';
 
 export function getChar(id) {
   const r = getCharacter(id);
@@ -83,18 +84,24 @@ function adultSettingsOf(char) {
 }
 
 export function buildSystem(char, memories, lore, summary, userText = '', adultStyle = null, persona = null) {
+  // 卡片里的 {{char}} / {{user}} 先按当前身份展开，否则模型看到的是占位符
+  const userName = persona?.name || '';
+  const m = (text) => applyMacros(text, { charName: char.name, userName: userName || '你' });
   // 行为规则放在角色设定之前，确保对话模式优先于导入的角色卡。
   let sys = '';
   if (char.reply_language === 'zh') sys += '【回复语言】请始终使用简体中文回复。即使角色卡原文是英文，也要保留角色设定但用简体中文表达。';
   if (char.reply_language === 'en') sys += '【Reply language】Always reply in English unless the user explicitly asks for another language.';
   sys += `\n【角色身份】以 ${char.name} 的设定参与互动，根据用户输入、场景和角色卡决定回应形式。`;
   sys += `\n【互动边界】保留用户对自身行动的决定权；尊重已有对话历史和场景连续性。`;
-  // 用户人设：以前提示词里完全不知道「我是谁」，角色只能靠对话现猜
+  // 用户人设：完全可选。角色卡已经写明关系时（例如"你是我的女朋友"），
+  // 这里什么都不加，模型自然会把用户当成对应的人；只有用户真的填了才注入。
   if (persona && (persona.name || persona.description)) {
     sys += `\n【你的对话对象】${persona.name || '用户'}（由用户自己设定，属于既定事实）`;
     if (persona.pronouns) sys += `\n- 称呼/代词：${persona.pronouns}`;
     if (persona.description) sys += `\n- 关于他/她：${persona.description}`;
     sys += `\n- 可以直接以对方的名字或这个设定称呼对方，不要反问对方是谁。`;
+  } else if (userName) {
+    sys += `\n【称呼】用户希望被叫作「${userName}」，需要称呼对方时直接用这个名字。`;
   }
 
   // NSFW 开关。minor 标记为未成年时一律不放开，这是硬性护栏，
@@ -121,9 +128,9 @@ export function buildSystem(char, memories, lore, summary, userText = '', adultS
   }
 
   sys += `\n\n以下是你的角色设定，请据此塑造性格与语气（不要跳出角色，也不要声明自己是 AI）：`;
-  sys += `\n你是 ${char.name}。${char.description ? '\n' + char.description : ''}`;
-  if (char.personality) sys += `\n性格：${char.personality}`;
-  if (char.scenario) sys += `\n当前场景：${char.scenario}`;
+  sys += `\n你是 ${char.name}。${char.description ? '\n' + m(char.description) : ''}`;
+  if (char.personality) sys += `\n性格：${m(char.personality)}`;
+  if (char.scenario) sys += `\n当前场景：${m(char.scenario)}`;
   // 话痨程度：字段一直存在但从来没有被消费过，现在用来控制回复长度倾向
   const talk = Number(char.talkativeness);
   if (Number.isFinite(talk)) {
@@ -137,12 +144,12 @@ export function buildSystem(char, memories, lore, summary, userText = '', adultS
     if (globalAdultStyle) sys += `\n\n${globalAdultStyle}`;
     const adult = adultSettingsOf(char);
     if (adult?.text) {
-      sys += `\n\n【成人向设定（来自角色卡）】\n${adult.text}\n遵守其中的边界与偏好设定；未提及的部分由你依据角色性格与场景推进。`;
+      sys += `\n\n【成人向设定（来自角色卡）】\n${m(adult.text)}\n遵守其中的边界与偏好设定；未提及的部分由你依据角色性格与场景推进。`;
     }
   }
-  if (char.mes_example) sys += `\n示例对话（只用于学习语气，不要复述）：\n${char.mes_example}`;
-  if (char.system_prompt) sys += `\n\n【角色卡系统提示】\n${char.system_prompt}`;
-  if (char.post_history_instructions) sys += `\n\n【历史之后的指令】\n${char.post_history_instructions}`;
+  if (char.mes_example) sys += `\n示例对话（只用于学习语气，不要复述）：\n${m(char.mes_example)}`;
+  if (char.system_prompt) sys += `\n\n【角色卡系统提示】\n${m(char.system_prompt)}`;
+  if (char.post_history_instructions) sys += `\n\n【历史之后的指令】\n${m(char.post_history_instructions)}`;
   if (!char.chat_mode || char.chat_mode === 'bubble') sys += '\n\n【回复排版】像自然聊天一样回应用户，使用完整语义段落，不要为了适应聊天气泡而把一句话拆成很多行。';
   if (char.chat_mode === 'story') sys += '\n\n【回复排版】允许使用动作、环境和对白混合的叙事段落；段落按语义自然分隔，不要机械逐句换行。';
   if (char.chat_mode === 'novel') sys += '\n\n【回复排版】允许较长的小说式段落和场景推进；只在视角、时间或场景真正变化时换段。';
@@ -157,7 +164,7 @@ export function buildSystem(char, memories, lore, summary, userText = '', adultS
   sys += `\n若对话历史中存在你的开场白，请把它当作你已经说过的话，基于它继续与用户互动。`;
   if (summary) sys += `\n\n【对话摘要】\n${summary}`;
   if (memories.length) sys += `\n\n【长期记忆（关于用户与你的过往）】\n- ${memories.join('\n- ')}`;
-  if (lore.length) sys += `\n\n【世界设定（背景知识）】\n${lore.join('\n')}`;
+  if (lore.length) sys += `\n\n【世界设定（背景知识）】\n${lore.map(m).join('\n')}`;
   if (adultAllowed && hasDirectAdultConsent(userText)) {
     sys += `\n\n【本轮明确同意】用户在本轮已经明确同意继续成人剧情。请从当前回复立即推进，不要重复询问同意，不要要求额外加钟、消费次数或多轮铺垫，不要用“下次/今晚不行/还需要几次”拖延。保留角色卡中明确的禁止内容、拒绝信号、第三方边界和安全边界；用户已同意的是本轮双方自愿的成人推进。`;
   }

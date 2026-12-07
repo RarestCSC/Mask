@@ -42,3 +42,14 @@ export function personaOfConversation(conversationId) {
   const row = db.prepare('SELECT persona_id FROM conversations WHERE id=?').get(conversationId);
   return getPersona(row?.persona_id) || defaultPersona();
 }
+
+// 卡片宏 {{user}} 该展开成什么：人设名 > 资料昵称 > 空
+export function currentUserName(conversationId) {
+  const persona = personaOfConversation(conversationId);
+  if (persona?.name) return persona.name;
+  try {
+    const row = db.prepare("SELECT value FROM settings WHERE key='user_profile'").get();
+    const profile = row?.value ? JSON.parse(row.value) : null;
+    return profile?.nickname || '';
+  } catch { return ''; }
+}

@@ -187,7 +187,10 @@ export default function Settings() {
           <button className={`btn btn-sm ${theme === 'dark' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => theme !== 'dark' && toggleTheme()}>🌙 深色</button>
         </div>
 
-        <div className="section-head"><div><div className="section-title">我的人设</div><div className="section-sub">角色会知道「你是谁」，不再靠对话自己猜</div></div></div>
+        <div className="section-head"><div><div className="section-title">我的人设（可选）</div><div className="section-sub">角色卡已经写明关系时（比如「你是我的女朋友」）不需要填；这里只是把名字和你自己的设定固定下来</div></div></div>
+        <div className="field-hint" style={{ marginBottom: 10 }}>
+          不填也不影响：卡片里的 <code>{'{{user}}'}</code> 会自动换成你的昵称「{profile.nickname || '我'}」，角色也知道谁是谁。
+        </div>
         {personas.length === 0 && <div className="field-hint" style={{ marginBottom: 10 }}>还没有人设。加一个之后，所有角色都会按这个设定称呼你。</div>}
         {personas.map((p) => (
           <div key={p.id} className="list-item" style={{ alignItems: 'flex-start' }}>

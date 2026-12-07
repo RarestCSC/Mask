@@ -62,6 +62,15 @@ function safeMeta(m) {
   try { return JSON.parse(m); } catch { return {}; }
 }
 
+// 卡片宏：{{char}} / {{user}}（也兼容 <CHAR> <USER>）
+// 服务端会在落库前展开；这里兜住「还没建会话时」直接展示 first_mes 的情况。
+function macroText(text, { charName = '', userName = '你' } = {}) {
+  if (!text || typeof text !== 'string') return text;
+  return text
+    .replace(/\{\{char\}\}|\{\{Char\}\}|<char>|<CHAR>/g, charName || '角色')
+    .replace(/\{\{user\}\}|\{\{User\}\}|<user>|<USER>/g, userName || '你');
+}
+
 function formatTimeSep(ts) {
   const d = new Date(ts);
   const now = new Date();
@@ -456,7 +465,7 @@ export default function Chat() {
             <button className="avatar-tap" title="编辑角色" onClick={() => navigate(`/editor/${characterId}`)}>
               <Avatar avatar={character.avatar} name={character.name} size={36} />
             </button>
-            <div className="bubble bot">{character.first_mes || `你好，我是${character.name}。有什么想聊的？`}</div>
+            <div className="bubble bot">{macroText(character.first_mes, { charName: character.name, userName: profile.nickname }) || `你好，我是${character.name}。有什么想聊的？`}</div>
           </div>
         )}
         {messages.map((m, i) => {
@@ -666,7 +675,9 @@ export default function Chat() {
           {greetings.map((g, i) => (
             <button key={i} className="list-item" style={{ width: '100%', textAlign: 'left', cursor: 'pointer' }}
               onClick={() => startWithGreeting(i)}>
-              <div style={{ flex: 1, whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>{g.length > 220 ? g.slice(0, 220) + '…' : g}</div>
+              <div style={{ flex: 1, whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>{
+                (() => { const t = macroText(g, { charName: character.name, userName: profile.nickname }); return t.length > 220 ? t.slice(0, 220) + '…' : t; })()
+              }</div>
             </button>
           ))}
         </Modal>

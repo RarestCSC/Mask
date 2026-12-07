@@ -9,7 +9,8 @@ import { synthesizeLong, getCharacterVoice, resolveVoiceId } from '../voice.js';
 import { buildSystem, matchLorebook } from './context.js';
 import { getSetting } from '../db.js';
 import { getAdultStyle } from '../adultStyle.js';
-import { personaOfConversation } from '../db/repositories/personas.js';
+import { personaOfConversation, currentUserName } from '../db/repositories/personas.js';
+import { applyMacros } from './macros.js';
 import {
   getConversation,
   createConversation,
@@ -86,7 +87,8 @@ async function ensureConversation({ conversationId, characterId, char, message }
   // 开场白：会话级 index（0 = first_mes，1..n = alternate_greetings）
   const greeting = pickGreeting(char, conversation.greeting_idx || 0);
   if (greeting) {
-    let text = greeting;
+    // 卡片里的 {{user}} / {{char}} 必须在落库前展开，否则聊天里会显示大括号
+    let text = applyMacros(greeting, { charName: char.name, userName: currentUserName(conversation.id) || '你' });
     // 只有明确要求中文时才翻译：以前对任何英文开场白都强行翻译，
     // 会把英文卡的语感和成人向措辞整段洗掉。
     if (char.reply_language === 'zh' && isMostlyEnglish(text)) text = await translateToChinese(text);
@@ -348,7 +350,7 @@ export async function streamConversation({ character, conversationId, characterI
     const conversation = createConversation(characterId, (message || '').slice(0, 20) || '新对话');
     const greeting = pickGreeting(character, greetingIdx);
     if (greeting) {
-      let text = greeting;
+      let text = applyMacros(greeting, { charName: character.name, userName: currentUserName(conversation.id) || '你' });
       if (character.reply_language === 'zh' && isMostlyEnglish(text)) text = await translateToChinese(text);
       insertMessage(conversation.id, { characterId, role: 'assistant', content: text });
       syncConversation(conversation.id);
