@@ -210,6 +210,20 @@ const migrations = [
       db.prepare("INSERT INTO memories_fts(memories_fts) VALUES('rebuild')").run();
     },
   },
+  {
+    // 消息版本栈（swipe）：同一父节点下可以有多条候选回复，只有 is_active=1 生效。
+    // 以前「重新生成」是直接 DELETE 旧回复，切不回去；现在改成保留 + 切换。
+    version: 11, name: 'message-versions', run(db) {
+      const cols = new Set(db.prepare('PRAGMA table_info(messages)').all().map((row) => row.name));
+      if (!cols.has('parent_id')) db.exec('ALTER TABLE messages ADD COLUMN parent_id TEXT');
+      if (!cols.has('sibling_idx')) db.exec('ALTER TABLE messages ADD COLUMN sibling_idx INTEGER DEFAULT 0');
+      if (!cols.has('is_active')) db.exec('ALTER TABLE messages ADD COLUMN is_active INTEGER DEFAULT 1');
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS messages_by_parent ON messages(conversation_id,parent_id,is_active);
+        CREATE INDEX IF NOT EXISTS messages_active ON messages(conversation_id,is_active,created_at);
+      `);
+    },
+  },
 ];
 
 export function migrate(db) {

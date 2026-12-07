@@ -41,6 +41,8 @@ export const api = {
   deleteMessage: (convId, msgId) => req('DELETE', `/api/conversations/${convId}/messages/${msgId}`),
   editMessage: (convId, msgId, content) => req('PATCH', `/api/conversations/${convId}/messages/${msgId}`, { content }),
   deleteMessagesAfter: (convId, msgId) => req('DELETE', `/api/conversations/${convId}/messages/${msgId}/after`),
+  siblings: (convId, msgId) => req('GET', `/api/conversations/${convId}/messages/${msgId}/siblings`),
+  activateMessage: (convId, msgId) => req('POST', `/api/conversations/${convId}/messages/${msgId}/activate`, {}),
   deleteConversation: (id) => req('DELETE', `/api/conversations/${id}`),
   clearConversations: (characterId) => req('DELETE', `/api/conversations/clear/${characterId}`),
 

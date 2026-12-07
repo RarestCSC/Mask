@@ -85,6 +85,27 @@ test('编辑消息、从指定消息重生成、摘要不丢历史', async () =>
     assert.equal(messages[0].content, '第一句');
     assert.notEqual(messages[1].content, '回复1');
 
+    // 2b) swipe：旧版本还在，能列出来也能切回去
+    const siblings = await (await request(`/api/conversations/${convId}/messages/${messages[1].id}/siblings`)).json();
+    assert.ok(siblings.length >= 1, '应能列出同一父节点下的版本');
+    assert.equal(messages[1].sibling_count >= 1, true);
+
+    // 2c) 再重生成两次 → 一共 4 个版本；切回最早那版应生效
+    const target1 = messages[1];
+    await request('/api/conversations/chat', { method: 'POST', body: { character_id: character.id, conversation_id: convId, regenerateFrom: target1.id } });
+    let active = await (await request(`/api/conversations/${convId}/messages`)).json();
+    assert.equal(active.length, 2);
+    assert.equal(active[1].sibling_count, 3, '这次之后应有 3 个版本');
+    await request('/api/conversations/chat', { method: 'POST', body: { character_id: character.id, conversation_id: convId, regenerateFrom: active[1].id } });
+    active = await (await request(`/api/conversations/${convId}/messages`)).json();
+    assert.equal(active[1].sibling_count, 4, '再生成一次应有 4 个版本');
+    const versions = await (await request(`/api/conversations/${convId}/messages/${active[1].id}/siblings`)).json();
+    assert.equal(versions.length, 4);
+    assert.deepEqual(versions.map((v) => v.sibling_idx), [0, 1, 2, 3]);
+    const switched = await (await request(`/api/conversations/${convId}/messages/${versions[0].id}/activate`, { method: 'POST', body: {} })).json();
+    assert.equal(switched.messages.length, 2);
+    assert.equal(switched.messages[1].content, '回复1', '切回第一版应显示最早那条回复');
+
     // 3) 长会话：摘要之后历史必须还在（旧实现会物理删除 16 条以前的记录）
     for (let i = 0; i < 26; i++) {
       const r = await request('/api/conversations/chat', {
@@ -96,7 +117,13 @@ test('编辑消息、从指定消息重生成、摘要不丢历史', async () =>
     assert.equal(messages.length, 2 + 26 * 2, '摘要不应删除任何消息');
     const conv = db.prepare('SELECT summary FROM conversations WHERE id=?').get(convId);
     assert.ok(conv, '会话仍存在');
-    assert.equal(db.prepare('SELECT COUNT(*) n FROM messages WHERE conversation_id=?').get(convId).n, messages.length);
+    assert.equal(
+      db.prepare('SELECT COUNT(*) n FROM messages WHERE conversation_id=? AND is_active=1').get(convId).n,
+      messages.length,
+      '接口返回的消息数应与库里生效版本数一致'
+    );
+    // 旧版本只是失效，并没有被物理删除（swipe 还能切回去）
+    assert.ok(db.prepare('SELECT COUNT(*) n FROM messages WHERE conversation_id=? AND is_active=0').get(convId).n > 0, '被重生成替换的旧回复应保留为失效版本');
 
     // 4) 部分更新不能清掉安全标记
     await request(`/api/characters/${character.id}`, { method: 'PUT', body: { description: '只改描述' } });

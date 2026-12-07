@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+﻿import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { streamChat, getModelConfig, complete } from '../llm.js';
@@ -22,6 +22,8 @@ import {
   updateMessage,
   deleteMessage,
   deleteMessagesAfter,
+  deactivateMessages,
+  nextSiblingIdx,
 } from '../db/repositories/conversations.js';
 
 // 历史消息的 token 预算（估算值）。超出时只裁剪「送给模型的窗口」，
@@ -155,7 +157,7 @@ async function persistUserInput({ conversationId, characterId, message, images, 
   return captions;
 }
 
-async function persistAssistantReply({ conversationId, characterId, full, oldReplyIds, send, extraMeta = {} }) {
+async function persistAssistantReply({ conversationId, characterId, full, oldReplyIds, send, extraMeta = {}, parentId = null }) {
   const voiceConfig = getCharacterVoice(characterId);
   const useVoice = !!(voiceConfig?.replyVoice && full.trim());
   const replies = [];
@@ -172,13 +174,27 @@ async function persistAssistantReply({ conversationId, characterId, full, oldRep
   if (!replies.length) {
     replies.push({ role: 'assistant', content: full, ...(Object.keys(extraMeta).length ? { meta: extraMeta } : {}) });
   }
+  // 有旧回复就变成「新版本」（旧回复保留为 swipe 兄弟节点，不再物理删除）
+  const pid = parentId || lastUserMessageId(conversationId);
   const saved = oldReplyIds.length
-    ? replaceReply(conversationId, characterId, oldReplyIds, replies)
-    : replies.map((reply) => insertMessage(conversationId, { characterId, ...reply }));
+    ? replaceReply(conversationId, characterId, oldReplyIds, replies, { parentId: pid })
+    : (() => {
+      let idx = nextSiblingIdx(conversationId, pid);
+      return replies.map((reply) => insertMessage(conversationId, {
+        characterId, ...reply, parentId: pid, siblingIdx: idx++,
+      }));
+    })();
   syncConversation(conversationId);
-  const response = saved.map((message) => ({ ...message, meta: message.meta || undefined }));
+  const response = saved.map((message) => ({ ...message, meta: message.meta || undefined, sibling_count: 1 }));
   send({ type: 'done', messages: response });
   return response;
+}
+
+// 取会话里最后一条生效的用户消息 id（作为回复的父节点 / swipe 分组键）
+function lastUserMessageId(conversationId) {
+  const rows = listMessages(conversationId);
+  for (let i = rows.length - 1; i >= 0; i--) if (rows[i].role === 'user') return rows[i].id;
+  return null;
 }
 
 // ===== 拒答检测 =====
@@ -341,20 +357,24 @@ export async function streamConversation({ character, conversationId, characterI
 
   const { conversation } = await ensureConversation({ conversationId, characterId, char: character, message });
 
-  // 从指定消息重来：先砍掉这条之后的所有消息，再决定锚点。
-  // 这样点第 3 条回复的「重新生成」就真的只重写第 3 条，而不是越过它去重写最后一条。
+  // 从指定消息重来：
+  //   - 目标是 assistant：这条本身保留为「旧版本」（失效），它之后的对话作废，再生成一个新版本
+  //   - 目标是 user：它之后的回复作废，保留它作为锚点（改完重发）
   let regenerateAnchor = null;
   if (regenerateFrom) {
     const target = getMessage(conversation.id, regenerateFrom);
     if (!target) throw Object.assign(new Error('消息不存在'), { status: 404 });
     deleteMessagesAfter(conversation.id, target.id);
     if (target.role === 'user') {
-      // 改的是用户消息：保留它作为锚点，重写它的回复
       regenerateAnchor = getMessage(conversation.id, target.id);
     } else {
-      deleteMessage(conversation.id, target.id);
-      const rows = listMessages(conversation.id);
-      regenerateAnchor = rows[rows.length - 1] || null;
+      const parentId = target.parent_id || null;
+      deactivateMessages(conversation.id, [target.id]);
+      regenerateAnchor = parentId ? getMessage(conversation.id, parentId) : null;
+      if (!regenerateAnchor) {
+        const rows = listMessages(conversation.id);
+        for (let i = rows.length - 1; i >= 0; i--) { if (rows[i].role === 'user') { regenerateAnchor = rows[i]; break; } }
+      }
     }
     if (!regenerateAnchor || regenerateAnchor.role !== 'user') {
       throw Object.assign(new Error('没有可重新生成的回复'), { status: 400 });
@@ -363,7 +383,8 @@ export async function streamConversation({ character, conversationId, characterI
     conversationId = conversation.id;
   }
 
-  const regeneration = regenerate ? regenerationState(conversation.id) : { oldReplyIds: [], lastUserContent: '' };
+  const regeneration = regenerate ? regenerationState(conversation.id) : { oldReplyIds: [], lastUserContent: '', anchorId: null };
+  const replyParentId = regenerate ? regeneration.anchorId : (regenerateAnchor?.id || null);
   const imageCaptions = regenerate || regenerateFrom ? [] : await persistUserInput({ conversationId: conversation.id, characterId, message, images: imageList, voice });
   const userText = regenerate
     ? regeneration.lastUserContent
@@ -397,7 +418,12 @@ export async function streamConversation({ character, conversationId, characterI
     ...(finishReason ? { finish_reason: finishReason } : {}),
     ...(refused ? { refused: 1 } : {}),
   };
-  await persistAssistantReply({ conversationId: conversation.id, characterId, full, oldReplyIds: regeneration.oldReplyIds, send, extraMeta });
+  await persistAssistantReply({
+    conversationId: conversation.id, characterId, full,
+    oldReplyIds: regeneration.oldReplyIds,
+    send, extraMeta,
+    parentId: replyParentId || regeneration.anchorId || lastUserMessageId(conversation.id),
+  });
   await postProcess({ conversationId: conversation.id, characterId, previousSummary: conversation.summary, send });
 }
 

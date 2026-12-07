@@ -350,6 +350,20 @@ export default function Chat() {
 
   const startEdit = (m) => setEditing({ id: m.id, content: m.content || '' });
 
+  // swipe：同一父节点下有多条候选回复时左右切换（旧版本不再被删除）
+  const browseSibling = async (m, dir) => {
+    if (!convId) return;
+    try {
+      const list = await api.siblings(convId, m.id);
+      const idx = list.findIndex((s) => s.id === m.id);
+      const next = list[idx + dir];
+      if (!next) return;
+      await api.activateMessage(convId, next.id);
+      const items = await api.getMessages(convId);
+      setMessages(items.map((x) => ({ ...x, meta: safeMeta(x.meta) })));
+    } catch (e) { toast(e.message, 'err'); }
+  };
+
   const saveEdit = async (m) => {
     const content = (editing?.content || '').trim();
     if (!content) return;
@@ -498,6 +512,15 @@ export default function Chat() {
                         <button className="btn btn-icon btn-ghost btn-sm" title="从这条重新生成" disabled={streaming} onClick={() => send(false, { regenerateFrom: m.id })}><Icon name="refresh" size={14} /></button>
                       )}
                       <button className="btn btn-icon btn-ghost btn-sm" title="删除" onClick={() => deleteMessage(m.id)}><Icon name="trash" size={14} /></button>
+                    </div>
+                  )}
+                  {(m.sibling_count || 0) > 1 && (
+                    <div className="msg-swipe">
+                      <button className="btn btn-icon btn-ghost btn-sm" title="上一个版本" disabled={(m.sibling_idx || 0) <= 0}
+                        onClick={() => browseSibling(m, -1)}>‹</button>
+                      <span>{(m.sibling_idx || 0) + 1}/{m.sibling_count}</span>
+                      <button className="btn btn-icon btn-ghost btn-sm" title="下一个版本" disabled={(m.sibling_idx || 0) + 1 >= m.sibling_count}
+                        onClick={() => browseSibling(m, 1)}>›</button>
                     </div>
                   )}
                   {editing?.id === m.id && (

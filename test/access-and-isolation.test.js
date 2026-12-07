@@ -1,4 +1,4 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -153,7 +153,7 @@ test('配对、设置脱敏和角色数据隔离', async () => {
         method: 'POST', body: { character_id: first, conversation_id: conversation.id, regenerate: true },
       });
       assert.match(await failed.text(), /"type":"error"/);
-      assert.deepEqual(db.prepare('SELECT content FROM messages WHERE conversation_id=? ORDER BY created_at,rowid').all(conversation.id)
+      assert.deepEqual(db.prepare('SELECT content FROM messages WHERE conversation_id=? AND is_active=1 ORDER BY created_at,rowid').all(conversation.id)
         .map((m) => m.content), ['原问题', '旧回复一', '旧回复二']);
       failStream = false;
       const result = await request('/api/conversations/chat', {
@@ -161,7 +161,7 @@ test('配对、设置脱敏和角色数据隔离', async () => {
       });
       assert.equal(result.status, 200);
       assert.match(await result.text(), /"type":"done"/);
-      const messages = db.prepare('SELECT role,content FROM messages WHERE conversation_id=? ORDER BY created_at ASC,rowid ASC').all(conversation.id);
+      const messages = db.prepare('SELECT role,content FROM messages WHERE conversation_id=? AND is_active=1 ORDER BY created_at ASC,rowid ASC').all(conversation.id);
       assert.deepEqual(messages.map((m) => m.content), ['原问题', '新回复']);
       assert.equal(db.prepare('SELECT message_count FROM conversations WHERE id=?').get(conversation.id).message_count, 2);
     } finally {

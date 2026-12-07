@@ -4,6 +4,7 @@ import { getCharacter } from '../db/repositories/characters.js';
 import {
   listConversations, getConversation, createConversation, deleteConversation, renameConversation,
   clearConversations, listMessages, deleteMessage, updateMessage, deleteMessagesAfter,
+  siblingsOf, activateMessage,
 } from '../db/repositories/conversations.js';
 import { streamConversation, greetingList } from '../chat/service.js';
 
@@ -57,6 +58,20 @@ router.patch('/:id/messages/:msgId', (req, res) => {
 router.delete('/:id/messages/:msgId/after', (req, res) => {
   if (!getConversation(req.params.id)) return res.status(404).json({ error: '会话不存在' });
   res.json({ ok: true, deleted: deleteMessagesAfter(req.params.id, req.params.msgId) });
+});
+
+// 同一父节点下的所有版本（swipe 左右切换用）
+router.get('/:id/messages/:msgId/siblings', (req, res) => {
+  if (!getConversation(req.params.id)) return res.status(404).json({ error: '会话不存在' });
+  res.json(siblingsOf(req.params.id, req.params.msgId));
+});
+
+// 切到某个版本（把同组其它版本置为失效）
+router.post('/:id/messages/:msgId/activate', (req, res) => {
+  if (!getConversation(req.params.id)) return res.status(404).json({ error: '会话不存在' });
+  const messages = activateMessage(req.params.id, req.params.msgId);
+  if (!messages) return res.status(404).json({ error: '消息不存在' });
+  res.json({ ok: true, messages });
 });
 
 router.delete('/clear/:characterId', (req, res) => {
