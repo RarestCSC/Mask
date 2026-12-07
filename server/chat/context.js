@@ -117,6 +117,13 @@ export function buildSystem(char, memories, lore, summary, userText = '', adultS
   sys += `\n你是 ${char.name}。${char.description ? '\n' + char.description : ''}`;
   if (char.personality) sys += `\n性格：${char.personality}`;
   if (char.scenario) sys += `\n当前场景：${char.scenario}`;
+  // 话痨程度：字段一直存在但从来没有被消费过，现在用来控制回复长度倾向
+  const talk = Number(char.talkativeness);
+  if (Number.isFinite(talk)) {
+    if (talk >= 0.75) sys += `\n【话量】话多：可以主动延伸话题、补充动作与内心活动，一次回复可以写到 3~6 段。`;
+    else if (talk >= 0.4) sys += `\n【话量】正常：一次回复 1~3 段，按场景需要伸缩。`;
+    else sys += `\n【话量】话少：用短句和非语言描写为主，一次回复尽量不超过 2 段，但不要敷衍。`;
+  }
   // 角色卡自带的成人向设定：此前只存在于 rawData 中，从不参与提示词，等于失效。
   if (adultAllowed) {
     const globalAdultStyle = buildAdultStylePrompt(normalizeAdultStyle(adultStyle));

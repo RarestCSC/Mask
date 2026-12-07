@@ -11,13 +11,15 @@ function fmtDur(s) {
 
 // 微信样式通话页：背景虚化头像，顶部计时 + 最小化按钮（点击缩成浮窗），
 // 中间头像+名字，底部三按钮（麦克风/挂断/扬声器）
-export default function CallScreen({ character, onClose }) {
+export default function CallScreen({ character, conversationId, onClose }) {
   const [status, setStatus] = useState('connecting'); // connecting / active / error
   const [error, setError] = useState('');
   const [elapsed, setElapsed] = useState(0);
   const [micOn, setMicOn] = useState(true);
   const [speakerOn, setSpeakerOn] = useState(true);
   const [minimized, setMinimized] = useState(false);
+  const [lastUserText, setLastUserText] = useState('');
+  const [lastBotText, setLastBotText] = useState('');
   const [fabPos, setFabPos] = useState(null); // 浮窗位置；null 表示默认右上角
   const fabDragRef = useRef({ startX: 0, startY: 0, originX: 0, originY: 0, moved: false });
   const sessionRef = useRef(null);
@@ -28,6 +30,16 @@ export default function CallScreen({ character, onClose }) {
   const queueRef = useRef([]);
   const speakingRef = useRef(false);
   const silenceAtRef = useRef(0);
+
+  // 打断：停止当前播放并清空待播队列；notify=true 时同时通知服务端停止后续 TTS
+  const interruptPlayback = (notify) => {
+    queueRef.current = [];
+    if (audioRef.current) {
+      try { audioRef.current.pause(); } catch { /* 忽略 */ }
+      audioRef.current = null;
+    }
+    if (notify && sessionRef.current) api.interruptCall(sessionRef.current).catch(() => {});
+  };
 
   const playQueue = () => {
     if (audioRef.current || !queueRef.current.length) return;
@@ -120,18 +132,26 @@ export default function CallScreen({ character, onClose }) {
         return;
       }
       try {
-        const r = await api.startCall(character.id);
+        // 传入当前会话：以前不传，每通电话都会新建一个「语音通话」会话，
+        // 聊完在正常聊天里看不到内容。
+        const r = await api.startCall(character.id, conversationId);
         if (cancelled) return;
         sessionRef.current = r.sessionId;
 
         callEvents(r.sessionId, {
-          onAsr: () => {},
-          onAudio: (d) => { queueRef.current.push(d); playQueue(); },
-          onText: () => {},
-          onError: (m) => setError(m),
+          onAsr: (text) => setLastUserText(text || ''),
+          onAudio: (d) => {
+            queueRef.current.push(d);
+            playQueue();
+          },
+          onText: (text) => setLastBotText((cur) => (cur ? `${cur}\n${text}` : text)),
+          onError: (m) => { setError(m); setStatus('error'); },
         });
 
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        // 约束回声消除/降噪/自动增益：外放时不做这件事，ASR 会把角色的话再识别成用户输入
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
         if (cancelled) { stream.getTracks().forEach((t) => t.stop()); return; }
         streamRef.current = stream;
 
@@ -174,8 +194,14 @@ export default function CallScreen({ character, onClose }) {
           const rms = Math.sqrt(sum / data.length);
           const speaking = rms > 0.02;
           const now = Date.now();
-          if (speaking) { speakingRef.current = true; silenceAtRef.current = 0; }
-          else if (speakingRef.current) {
+          if (speaking) {
+            // 用户开口就打断角色：停掉当前播放 + 清队列 + 通知服务端别再合成后面的分句
+            if (!speakingRef.current) {
+              interruptPlayback(true);
+              setLastBotText('');
+            }
+            speakingRef.current = true; silenceAtRef.current = 0;
+          } else if (speakingRef.current) {
             if (!silenceAtRef.current) silenceAtRef.current = now;
             else if (now - silenceAtRef.current > 900) {
               speakingRef.current = false;
@@ -256,6 +282,15 @@ export default function CallScreen({ character, onClose }) {
         <Avatar avatar={character.avatar} name={character.name} size={104} />
         <div className="call-name">{character.name}</div>
         {error && <div className="call-msg">{error}</div>}
+        {!error && (lastUserText || lastBotText) && (
+          <div className="call-subtitle">
+            {lastUserText && <div className="call-subtitle-me">我：{lastUserText}</div>}
+            {lastBotText && <div className="call-subtitle-bot">{lastBotText.slice(-80)}</div>}
+          </div>
+        )}
+        {!error && !lastUserText && !lastBotText && status === 'active' && (
+          <div className="call-subtitle"><div className="call-subtitle-bot">说话就会自动接话…</div></div>
+        )}
       </div>
 
       <div className="call-bottom">

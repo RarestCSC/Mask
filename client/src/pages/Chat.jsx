@@ -677,7 +677,7 @@ export default function Chat() {
 
       {galleryOpen && <ImageGallery characterId={characterId} onClose={() => setGalleryOpen(false)} />}
 
-      {inCall && <CallScreen character={character} onClose={() => setInCall(false)} />}
+      {inCall && <CallScreen character={character} conversationId={convId} onClose={() => { setInCall(false); if (convId) api.getMessages(convId).then((items) => setMessages(items.map((m) => ({ ...m, meta: safeMeta(m.meta) })))).catch(() => {}); }} />}
 
       {confirmState && <ConfirmDialog {...confirmState} onCancel={() => setConfirmState(null)} />}
       </div>

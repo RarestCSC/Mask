@@ -614,6 +614,12 @@ button:hover .avatar-mask { opacity: 1 !important; }
 }
 .call-mini-hangup:hover { background: #d63b40; }
 
+/* 通话页字幕：显示最近识别到的用户话与角色回复（以前 onAsr/onText 是空函数，用户完全无感） */
+.call-subtitle { margin-top: 14px; max-width: min(86vw, 560px); text-align: center; display: flex; flex-direction: column; gap: 6px; }
+.call-subtitle-me { font-size: 13px; color: rgba(255,255,255,.55); line-height: 1.5; }
+.call-subtitle-bot { font-size: 15px; color: rgba(255,255,255,.92); line-height: 1.6; }
+.call-msg { color: #ffb4b4; }
+
 .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
 .gallery-img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; cursor: zoom-in; }
 
