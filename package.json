@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "mask",
   "version": "1.1.0",
   "description": "本地优先的 AI 角色扮演聊天系统（Mask）",
@@ -13,8 +13,8 @@
     "install:all": "npm install && cd client && npm install",
     "build": "cd client && npm run build",
     "start": "node --experimental-sqlite server/index.js",
-    "test": "node --experimental-sqlite --test test/adult-style.test.js test/card-features.test.js test/card-roundtrip.test.js test/card-text.test.js test/macros.test.js test/migrations.test.js test/nsfw-adult.test.js test/nsfw-regression.test.js test/chat-edit.test.js test/access-and-isolation.test.js",
-    "test:quick": "node --experimental-sqlite --test test/adult-style.test.js test/card-features.test.js test/card-text.test.js test/macros.test.js test/macros.test.js test/migrations.test.js test/nsfw-adult.test.js test/nsfw-regression.test.js",
+    "test": "node --experimental-sqlite --test test/adult-style.test.js test/card-features.test.js test/card-roundtrip.test.js test/card-text.test.js test/macros.test.js test/migrations.test.js test/nsfw-adult.test.js test/nsfw-regression.test.js test/reply-length.test.js test/chat-edit.test.js test/access-and-isolation.test.js",
+    "test:quick": "node --experimental-sqlite --test test/adult-style.test.js test/card-features.test.js test/card-text.test.js test/macros.test.js test/migrations.test.js test/nsfw-adult.test.js test/nsfw-regression.test.js test/reply-length.test.js",
     "desktop": "electron desktop/main.cjs",
     "pack:mac": "npm run build && electron-packager . Mask --platform=darwin --arch=x64 --out=release --overwrite --icon=desktop/assets/icon.icns --asar=false --prune=true --ignore=client/src --ignore=client/node_modules --ignore=release --ignore=server/data --ignore=.git --ignore=.workbuddy --ignore=.DS_Store --ignore=node_modules/.cache",
     "pack:win": "npm run build && electron-packager . Mask --platform=win32 --arch=x64 --out=release --overwrite --icon=desktop/assets/icon.png --asar=false --prune=true --ignore=client/src --ignore=client/node_modules --ignore=release --ignore=server/data --ignore=.git --ignore=.workbuddy --ignore=.DS_Store --ignore=node_modules/.cache"

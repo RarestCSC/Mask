@@ -97,7 +97,15 @@ body {
      主屏指示条，导致底部输入区被挤出屏幕。这里用 fixed + --app-height
      （由 App.jsx 依据 visualViewport 写入）保证它永远等于可见高度。 */
   body { position: fixed; inset: 0; width: 100%; }
-  .app-shell { flex-direction: column; height: var(--app-height, 100%); }
+  /* --app-height / --app-offset 由 App.jsx 按 visualViewport 写入：
+     键盘弹出时高度变小、offsetTop 可能不为 0，两者一起保证底部输入区始终可见。 */
+  .app-shell {
+    flex-direction: column;
+    height: var(--app-height, 100%);
+    transform: translateY(calc(-1 * var(--app-offset, 0px)));
+  }
+  /* 键盘弹出时消息区要能滚到最新一条，别被输入框顶住 */
+  .chat-body { scroll-padding-bottom: 12px; }
   .sidebar { display: none; }
   .main-area { width: 100%; flex: 1; min-height: 0; }
   .immersive-shell { padding: 0 !important; gap: 0 !important; }

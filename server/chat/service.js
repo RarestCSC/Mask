@@ -11,6 +11,7 @@ import { getSetting } from '../db.js';
 import { getAdultStyle } from '../adultStyle.js';
 import { personaOfConversation, currentUserName } from '../db/repositories/personas.js';
 import { applyMacros } from './macros.js';
+import { clampText } from './text.js';
 import {
   getConversation,
   createConversation,
@@ -245,10 +246,11 @@ function charParams(char) {
 }
 
 /**
- * 生成回复：流式输出 + 截断自动续写 + 拒答自动重试。
+ * 生成回复：流式输出 + 截断自动续写 + 拒答自动重试 + 字数上限。
+ * maxChars > 0 时：流式过程中超限就主动掐断（不留半句空转），最后按句末收口。
  * 返回 { text, finishReason, refused, attempts }
  */
-async function generateReply({ baseMessages, send, signal, charName, allowRetry = true, params = {}, minChars = 0 }) {
+async function generateReply({ baseMessages, send, signal, charName, allowRetry = true, params = {}, minChars = 0, maxChars = 0 }) {
   const messages = [...baseMessages];
   let text = '';
   let finishReason = null;
@@ -256,15 +258,44 @@ async function generateReply({ baseMessages, send, signal, charName, allowRetry 
   let refused = false;
   let continuations = 0;
 
+  // 一次流式调用；带「字数上限」控制
+  const streamOnce = async (msgs) => {
+    const ctrl = new AbortController();
+    const onExternalAbort = () => ctrl.abort(new Error('client closed'));
+    signal?.addEventListener?.('abort', onExternalAbort, { once: true });
+    let acc = '';
+    let capped = false;
+    try {
+      const res = await streamChat({
+        messages: msgs,
+        signal: ctrl.signal,
+        onToken: (t) => {
+          acc += t;
+          // 超上限 20% 就停：留一点余量给句末标点
+          // 多放两个字符，让 clampText 走「按句末收口」的分支，而不是硬停在半个词上
+          if (maxChars > 0 && acc.length >= maxChars + 2) { capped = true; ctrl.abort(new Error('cap')); return; }
+          send({ type: 'token', text: t });
+        },
+        ...params,
+      });
+      return res;
+    } catch (error) {
+      if (capped) return { text: acc, finishReason: 'capped' };
+      throw error;
+    } finally {
+      signal?.removeEventListener?.('abort', onExternalAbort);
+    }
+  };
+
   while (attempts < 3) {
     attempts += 1;
     let part;
     try {
-      part = await streamChat({ messages, onToken: (t) => send({ type: 'token', text: t }), signal, ...params });
+      part = await streamOnce(messages);
     } catch (error) {
       // 用户点了「停止」：保留已经生成的部分，当作一条完整回复存下来
       if (signal?.aborted && text.trim()) {
-        return { text, finishReason: 'aborted', refused: false, attempts, aborted: true };
+        return { text: clampText(text, maxChars), finishReason: 'aborted', refused: false, attempts, aborted: true };
       }
       throw error;
     }
@@ -283,18 +314,22 @@ async function generateReply({ baseMessages, send, signal, charName, allowRetry 
     }
     refused = looksLikeRefusal(part.text, charName);
 
-    // 被 max_tokens 截断：自动续写，直到写完或达到上限
-    if (finishReason === 'length' && continuations < MAX_CONTINUE) {
+    // 字数上限已触发：不再续写
+    if (finishReason === 'capped') break;
+
+    // 被 max_tokens 截断：自动续写，直到写完或达到上限（有字数上限时不续写）
+    // 被 max_tokens 截断：只要还没到字数上限就续写（有上限时也要补，否则会停在半个句子上）
+    if (finishReason === 'length' && continuations < MAX_CONTINUE && (maxChars <= 0 || text.length < maxChars)) {
       continuations += 1;
       send({ type: 'notice', text: `上一段被截断，继续写（${continuations}/${MAX_CONTINUE}）…` });
       messages.push({ role: 'assistant', content: text });
       messages.push({ role: 'user', content: CONTINUE_PROMPT });
       try {
-        const extra = await streamChat({ messages, onToken: (t) => send({ type: 'token', text: t }), signal, ...params });
+        const extra = await streamOnce(messages);
         text += extra.text;
         finishReason = extra.finishReason;
       } catch (error) {
-        if (signal?.aborted) return { text, finishReason: 'aborted', refused: false, attempts, aborted: true };
+        if (signal?.aborted) return { text: clampText(text, maxChars), finishReason: 'aborted', refused: false, attempts, aborted: true };
         // 续写失败不影响主体：已生成的内容照常落库
         console.error('续写失败', error.message);
       }
@@ -302,26 +337,25 @@ async function generateReply({ baseMessages, send, signal, charName, allowRetry 
     break;
   }
 
-  // 篇幅兜底：模型经常写两段就自己 stop（finish_reason=stop 但内容很短）。
-  // 成人场景下按 minChars 补一次，不够再补一次，最多两次。
-  while (minChars > 0 && !refused && text.trim().length < minChars && continuations < MAX_CONTINUE) {
+  // 篇幅兜底：模型经常写两段就自己 stop。仅在没设字数上限、且用户主动要求长回复时补写。
+  while (maxChars <= 0 && minChars > 0 && !refused && text.trim().length < minChars && continuations < MAX_CONTINUE) {
     continuations += 1;
     send({ type: 'notice', text: '篇幅偏短，接着往下写…' });
     messages.push({ role: 'assistant', content: text });
     messages.push({ role: 'user', content: CONTINUE_PROMPT });
     try {
-      const extra = await streamChat({ messages, onToken: (t) => send({ type: 'token', text: t }), signal, ...params });
+      const extra = await streamOnce(messages);
       if (!extra.text.trim()) break;
       text += extra.text;
       finishReason = extra.finishReason;
     } catch (error) {
-      if (signal?.aborted) return { text, finishReason: 'aborted', refused: false, attempts, aborted: true };
+      if (signal?.aborted) return { text: clampText(text, maxChars), finishReason: 'aborted', refused: false, attempts, aborted: true };
       console.error('补长失败', error.message);
       break;
     }
   }
 
-  return { text, finishReason, refused, attempts };
+  return { text: clampText(text, maxChars), finishReason, refused, attempts };
 }
 
 async function postProcess({ conversationId, characterId, previousSummary, send }) {
@@ -397,10 +431,12 @@ export async function streamConversation({ character, conversationId, characterI
     Promise.resolve(matchLorebook(characterId, userText)),
   ]);
   const adultStyle = getAdultStyle(getSetting);
+  // 全局回复字数上限（0 = 不限）。默认 200：手机上长篇看着累。
+  const maxChars = Math.max(0, Math.min(4000, Number(getSetting('reply_max_chars', 200)) || 0));
   // 会话级人设优先，其次全局默认人设
   let persona = null;
   try { persona = personaOfConversation(conversation.id); } catch (error) { console.error('读取人设失败', error.message); }
-  let system = buildSystem(character, memories, lore, conversation.summary, userText, adultStyle, persona);
+  let system = buildSystem(character, memories, lore, conversation.summary, userText, adultStyle, persona, { maxChars });
   if (imageCaptions.length) system += `\n\n【用户刚发来图片，内容描述】${imageCaptions.map((caption, i) => `\n图${i + 1}：${caption}`).join('')}\n请结合图片内容自然回应。`;
 
   const historyRows = listMessages(conversation.id)
@@ -417,6 +453,7 @@ export async function streamConversation({ character, conversationId, characterI
     params: charParams(character),
     // 只在成人场景下做「篇幅兜底」，普通聊天保持模型自己的节奏
     minChars: (character.nsfw && !character.minor && adultStyle.enabled) ? adultStyle.minChars : 0,
+    maxChars,
   });
   if (!full.trim()) throw new Error('模型未返回回复');
 

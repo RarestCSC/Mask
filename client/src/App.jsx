@@ -76,14 +76,22 @@ export default function App() {
     else document.body.classList.remove('mask-desktop');
   }, [theme, desktopForced]);
 
-  // iPhone 添加到主屏后，软键盘/地址栏变化会让 100vh 之外的底部输入区跑到屏幕外。
-  // 用 visualViewport 的真实高度写进 --app-height，CSS 里按它排版。
+  // iOS 上软键盘不会缩小 layout viewport，只是缩小 visualViewport 并把页面往上顶。
+  // 这里同时写入真实高度（--app-height）和偏移（--app-offset），键盘弹出时
+  // 主动把页面滚回顶部，避免输入区被顶到键盘下面 —— 之前的表现就是
+  // 「一点输入框，上面的消息全看不见了」。
   useEffect(() => {
     const vv = window.visualViewport;
     const root = document.documentElement;
+    let baseHeight = vv ? vv.height : window.innerHeight;
     const apply = () => {
       const h = vv ? vv.height : window.innerHeight;
+      const top = vv ? vv.offsetTop : 0;
       if (h) root.style.setProperty('--app-height', `${Math.round(h)}px`);
+      root.style.setProperty('--app-offset', `${Math.round(top)}px`);
+      // 键盘弹出（高度骤减）时把页面拉回顶部，让「消息区 + 输入框」都留在可视范围内
+      if (h && h < baseHeight - 120) window.scrollTo(0, 0);
+      if (h && h > baseHeight) baseHeight = h; // 记录没有键盘时的基准高度
     };
     apply();
     vv?.addEventListener('resize', apply);

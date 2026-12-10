@@ -1,4 +1,4 @@
-﻿import { getCharacter } from '../db/repositories/characters.js';
+import { getCharacter } from '../db/repositories/characters.js';
 import { activeLore } from '../db/repositories/lorebook.js';
 import { normalizeAdult } from '../card.js';
 import { buildAdultStylePrompt, normalizeAdultStyle } from '../adultStyle.js';
@@ -83,16 +83,21 @@ function adultSettingsOf(char) {
   } catch { return null; }
 }
 
-export function buildSystem(char, memories, lore, summary, userText = '', adultStyle = null, persona = null) {
+export function buildSystem(char, memories, lore, summary, userText = '', adultStyle = null, persona = null, opts = {}) {
   // 卡片里的 {{char}} / {{user}} 先按当前身份展开，否则模型看到的是占位符
   const userName = persona?.name || '';
   const m = (text) => applyMacros(text, { charName: char.name, userName: userName || '你' });
+  // 全局回复字数上限：直接在提示词里说清楚，比事后截断自然得多
+  const maxChars = Number(opts?.maxChars) || 0;
   // 行为规则放在角色设定之前，确保对话模式优先于导入的角色卡。
   let sys = '';
   if (char.reply_language === 'zh') sys += '【回复语言】请始终使用简体中文回复。即使角色卡原文是英文，也要保留角色设定但用简体中文表达。';
   if (char.reply_language === 'en') sys += '【Reply language】Always reply in English unless the user explicitly asks for another language.';
   sys += `\n【角色身份】以 ${char.name} 的设定参与互动，根据用户输入、场景和角色卡决定回应形式。`;
   sys += `\n【互动边界】保留用户对自身行动的决定权；尊重已有对话历史和场景连续性。`;
+  if (maxChars > 0) {
+    sys += `\n【篇幅】每次回复控制在 ${maxChars} 字以内（含标点），通常 1~3 短段就够；优先写动作、对白和一个具体的感官细节，不要长篇独白或大段环境铺陈。宁可短而具体，也不要用形容词凑长度。`;
+  }
   // 用户人设：完全可选。角色卡已经写明关系时（例如"你是我的女朋友"），
   // 这里什么都不加，模型自然会把用户当成对应的人；只有用户真的填了才注入。
   if (persona && (persona.name || persona.description)) {

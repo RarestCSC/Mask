@@ -25,11 +25,21 @@ function publicConfig(config) {
   return visible;
 }
 
+const clampReplyMax = (v) => {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0) return 200;
+  return Math.min(4000, Math.round(n));
+};
+
 router.get('/', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   // 用运行时配置读取，让 configuredKeys 反映环境变量注入的凭据；
   // publicConfig 已对密钥字段脱敏，不会回显真实值。
-  res.json({ ...publicConfig(getRuntimeConfig()), adultStyle: getAdultStyle(getSetting) });
+  res.json({
+    ...publicConfig(getRuntimeConfig()),
+    adultStyle: getAdultStyle(getSetting),
+    replyMaxChars: clampReplyMax(getSetting('reply_max_chars', 200)),
+  });
 });
 
 router.post('/', (req, res) => {
@@ -56,8 +66,13 @@ router.post('/', (req, res) => {
     : 'https://api.openai.com/v1';
   setSetting('model_config', merged);
   if (Object.hasOwn(incoming, 'adultStyle')) setSetting('adult_style', normalizeAdultStyle(incoming.adultStyle));
+  if (Object.hasOwn(incoming, 'replyMaxChars')) setSetting('reply_max_chars', clampReplyMax(incoming.replyMaxChars));
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ ...publicConfig(merged), adultStyle: getAdultStyle(getSetting) });
+  res.json({
+    ...publicConfig(merged),
+    adultStyle: getAdultStyle(getSetting),
+    replyMaxChars: clampReplyMax(getSetting('reply_max_chars', 200)),
+  });
 });
 
 // 内置表达包：前端一键载入词库用（默认不生效，载入后才写进设置）

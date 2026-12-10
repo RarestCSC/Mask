@@ -149,7 +149,27 @@ export default function Chat() {
     api.getMessages(id).then((list) => setMessages(list.map((m) => ({ ...m, meta: safeMeta(m.meta) })))).catch((e) => toast(e.message, 'err'));
   };
 
-  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, streaming]);
+  // 滚动跟随：流式时用瞬时滚动（smooth 会被每个 token 打断，看起来在抖），
+  // 且只在「本来就在底部附近」时跟随，避免用户往上翻历史时被拽回来。
+  useEffect(() => {
+    const el = bottomRef.current;
+    if (!el) return;
+    const container = el.parentElement;
+    const distance = container ? container.scrollHeight - container.scrollTop - container.clientHeight : 0;
+    if (streaming || distance < 240) {
+      el.scrollIntoView({ behavior: streaming ? 'auto' : 'smooth', block: 'end' });
+    }
+  }, [messages, streaming]);
+
+  // 键盘弹出/收起（visualViewport 变化）后把最新消息拉回视野，
+  // 否则 iOS 上输入框一聚焦，上面的消息就被顶出屏幕。
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const onResize = () => setTimeout(() => bottomRef.current?.scrollIntoView({ block: 'end' }), 120);
+    vv.addEventListener('resize', onResize);
+    return () => vv.removeEventListener('resize', onResize);
+  }, []);
 
   const send = (regenerate = false, opts = {}) => {
     if (streaming) return;
@@ -555,7 +575,11 @@ export default function Chat() {
 
       <div className="composer">
         <button className="composer-btn" onClick={() => fileInputRef.current?.click()} disabled={streaming} aria-label="发送图片"><Icon name="image" size={22} /></button>
-        <textarea ref={textRef} rows={1} value={input} title="输入 @记住：xxx 可让角色记住" placeholder={recorder.recording ? '录音中，再次点击麦克风结束发送…' : '说点什么…'} onChange={(e) => { setInput(e.target.value); autoGrow(e.target); }} onKeyDown={onKey} />
+        <textarea ref={textRef} rows={1} value={input} title="输入 @记住：xxx 可让角色记住" placeholder={recorder.recording ? '录音中，再次点击麦克风结束发送…' : '说点什么…'}
+          onChange={(e) => { setInput(e.target.value); autoGrow(e.target); }}
+          onFocus={() => setTimeout(() => bottomRef.current?.scrollIntoView({ block: 'end' }), 300)}
+          onKeyDown={onKey}
+        />
         <button className={`composer-btn${recorder.recording ? ' recording' : ''}`} onClick={toggleVoice} disabled={streaming} aria-label="语音"><Icon name="mic" size={22} /></button>
         {streaming ? (
           <button className="send-btn send-btn-stop" onClick={stopStream} aria-label="停止生成">

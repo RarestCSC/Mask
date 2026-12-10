@@ -34,3 +34,25 @@ export function splitTextSegments(text, maxLen = 50) {
   if (current) segments.push(current);
   return segments;
 }
+
+// 按字数上限截断：优先在句末/分句处断开，实在找不到才硬切。
+// 用于「回复不超过 N 字」这种硬要求，避免模型写成长篇。
+export function clampText(text, maxChars) {
+  const limit = Number(maxChars);
+  if (!Number.isFinite(limit) || limit <= 0) return text;
+  const src = String(text || '');
+  if (src.length <= limit) return src;
+  const head = src.slice(0, limit);
+  // 从后往前找最近的句末标点（含收尾的引号/括号）
+  const stops = /[。！？!?…」”"'）)]/g;
+  let cut = -1;
+  let m;
+  while ((m = stops.exec(head)) !== null) cut = m.index;
+  if (cut >= limit * 0.4) {
+    return `${head.slice(0, cut + 1).trimEnd()}…`;
+  }
+  // 退一步找逗号/分号
+  const soft = Math.max(head.lastIndexOf('，'), head.lastIndexOf('、'), head.lastIndexOf('；'), head.lastIndexOf(','));
+  if (soft >= limit * 0.5) return `${head.slice(0, soft + 1).trimEnd()}…`;
+  return `${head.trimEnd()}…`;
+}
