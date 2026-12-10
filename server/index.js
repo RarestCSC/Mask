@@ -172,6 +172,12 @@ function printStartBanner(port, mode = 'prod') {
   console.log('    2) 设置 → 通用 → VPN与设备管理 → 安装描述文件');
   console.log('    3) 设置 → 通用 → 关于本机 → 证书信任设置 → 完全信任 "Mask Local CA"');
   console.log('');
+  // 手机打不开最常见的原因就是 Windows 防火墙没放行（尤其是网络被识别成「公用」时）。
+  // 这里主动打一行提示，省得用户以为是程序坏了。
+  console.log('  手机打不开？99% 是防火墙：Windows 默认拦截局域网入站请求。');
+  console.log('    双击仓库根目录的「允许局域网访问.cmd」，同意 UAC 后再刷新手机页面。');
+  console.log('  仍打不开就检查：手机和电脑是否同一个 Wi-Fi、路由器是否开了「AP 隔离」。');
+  console.log('');
 }
 
 if (!process.env.ELECTRON_NO_LISTEN) {
