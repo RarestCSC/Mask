@@ -16,7 +16,7 @@ export default function VoiceBubble({ meta }) {
     else a.play().catch(() => {});
   };
 
-  const sec = Math.max(1, Math.round(dur || 1));
+  const sec = Math.max(1, Math.round(Number.isFinite(dur) && dur ? dur : 1));
   // 微信宽度规则：基础 50 + 每秒 7，最大 240
   const width = Math.min(240, 50 + sec * 7);
   const showSec = playing ? Math.min(sec, pos || 0) : sec;
@@ -39,7 +39,7 @@ export default function VoiceBubble({ meta }) {
           ref={audioRef}
           src={audioUrl(meta.file)}
           preload="metadata"
-          onLoadedMetadata={(e) => setDur(e.target.duration)}
+          onLoadedMetadata={(e) => { if (Number.isFinite(e.target.duration)) setDur(e.target.duration); }}
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
           onEnded={() => { setPlaying(false); setPos(0); }}
