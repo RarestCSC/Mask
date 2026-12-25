@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
 import { useToast } from '../components/Toast.jsx';
@@ -7,7 +7,7 @@ import Avatar from '../components/Avatar.jsx';
 import Icon from '../components/Icons.jsx';
 import { useTheme } from '../App.jsx';
 
-const DEF = { provider: 'openai', baseUrl: 'https://api.deepseek.com/v1', apiKey: '', model: 'deepseek-chat', temperature: 0.9, maxTokens: 2048, presencePenalty: 0, frequencyPenalty: 0, embProvider: 'openai', embBaseUrl: '', embApiKey: '', embModel: 'text-embedding-3-small', sfApiKey: '', ttsModel: 'FunAudioLLM/CosyVoice2-0.5B', ttsVoice: 'alex', asrModel: 'FunAudioLLM/SenseVoiceSmall', visionModel: 'Qwen/Qwen3-VL-8B-Instruct', imgModel: 'Qwen/Qwen-Image', nsfwImgApiKey: '', nsfwImgBaseUrl: 'https://stablediffusionapi.com/api/v4/dreambooth', nsfwImgModel: 'nsfw', allowNsfwGen: false, replyMaxChars: 200, adultStyle: { enabled: true, intensity: 'explicit', address: '', vocabulary: [], vocabularyMode: 'prefer', instructions: '' }, configuredKeys: {} };
+const DEF = { provider: 'openai', baseUrl: 'https://api.deepseek.com/v1', apiKey: '', model: 'deepseek-chat', temperature: 0.9, maxTokens: 2048, presencePenalty: 0, frequencyPenalty: 0, embProvider: 'openai', embBaseUrl: '', embApiKey: '', embModel: 'text-embedding-3-small', sfApiKey: '', ttsModel: 'FunAudioLLM/CosyVoice2-0.5B', ttsVoice: 'alex', asrModel: 'FunAudioLLM/SenseVoiceSmall', visionModel: 'Qwen/Qwen3-VL-8B-Instruct', imgModel: 'Qwen/Qwen-Image', nsfwImgApiKey: '', nsfwImgBaseUrl: 'https://stablediffusionapi.com/api/v4/dreambooth', nsfwImgModel: 'nsfw', allowNsfwGen: false, replyMaxChars: 300, adultStyle: { enabled: true, intensity: 'explicit', address: '', vocabulary: [], vocabularyMode: 'prefer', instructions: '' }, configuredKeys: {} };
 
 function formatBytes(n) {
   if (!n) return '0 B';
@@ -243,9 +243,9 @@ export default function Settings() {
         <div className="field"><label>API Key</label><input className="input" type="password" value={cfg.apiKey} onChange={(e) => set('apiKey', e.target.value)} placeholder={cfg.configuredKeys.apiKey ? '已保存；留空则保持不变' : 'sk-...'} /></div>
         <div className="field"><label>模型名称</label><input className="input" value={cfg.model} onChange={(e) => set('model', e.target.value)} placeholder="deepseek-chat" /></div>
         <div className="field"><label>回复长度上限（字）</label>
-          <input className="input" type="number" min="0" max="4000" step="20" value={cfg.replyMaxChars ?? 200}
+          <input className="input" type="number" min="0" max="4000" step="20" value={cfg.replyMaxChars ?? 300}
             onChange={(e) => set('replyMaxChars', parseInt(e.target.value, 10) || 0)} />
-          <div className="field-hint">默认 200 字；超出会在句末自动收口（0 = 不限）。手机上长篇看着累，建议保持 200。</div>
+          <div className="field-hint">默认 300 字；超出会在句末自动收口（0 = 不限）。300 字在手机上大约两屏，适合有对白的情节。</div>
         </div>
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
           <div className="field" style={{ flex: 1, minWidth: 160 }}><label>温度 {cfg.temperature}</label><input type="range" min="0" max="2" step="0.1" value={cfg.temperature} onChange={(e) => set('temperature', parseFloat(e.target.value))} /></div>

@@ -27,7 +27,7 @@ function publicConfig(config) {
 
 const clampReplyMax = (v) => {
   const n = Number(v);
-  if (!Number.isFinite(n) || n < 0) return 200;
+  if (!Number.isFinite(n) || n < 0) return 300;
   return Math.min(4000, Math.round(n));
 };
 
@@ -38,7 +38,7 @@ router.get('/', (req, res) => {
   res.json({
     ...publicConfig(getRuntimeConfig()),
     adultStyle: getAdultStyle(getSetting),
-    replyMaxChars: clampReplyMax(getSetting('reply_max_chars', 200)),
+    replyMaxChars: clampReplyMax(getSetting('reply_max_chars', 300)),
   });
 });
 
@@ -71,7 +71,7 @@ router.post('/', (req, res) => {
   res.json({
     ...publicConfig(merged),
     adultStyle: getAdultStyle(getSetting),
-    replyMaxChars: clampReplyMax(getSetting('reply_max_chars', 200)),
+    replyMaxChars: clampReplyMax(getSetting('reply_max_chars', 300)),
   });
 });
 

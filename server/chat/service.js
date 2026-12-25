@@ -1,4 +1,4 @@
-﻿import crypto from 'node:crypto';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { streamChat, getModelConfig, complete } from '../llm.js';
@@ -257,6 +257,9 @@ async function generateReply({ baseMessages, send, signal, charName, allowRetry 
   let attempts = 0;
   let refused = false;
   let continuations = 0;
+  // 已经推给前端的字数：字数上限也管住流式显示，别让末尾露出去又被 clamp 砍掉，
+  // 否则用户会看到「…她翻手抓住你的胳膊，指」这种断在半句上的闪烁。
+  let sent = 0;
 
   // 一次流式调用；带「字数上限」控制
   const streamOnce = async (msgs) => {
@@ -271,10 +274,14 @@ async function generateReply({ baseMessages, send, signal, charName, allowRetry 
         signal: ctrl.signal,
         onToken: (t) => {
           acc += t;
-          // 超上限 20% 就停：留一点余量给句末标点
-          // 多放两个字符，让 clampText 走「按句末收口」的分支，而不是硬停在半个词上
+          // 到上限就停：留两个字符的余量，让 clampText 走「按句末收口」的分支
           if (maxChars > 0 && acc.length >= maxChars + 2) { capped = true; ctrl.abort(new Error('cap')); return; }
-          send({ type: 'token', text: t });
+          // 前端只显示到上限为止，超出的部分不再推流（落库时 clampText 会按句末收口）
+          const room = maxChars > 0 ? maxChars - sent : Infinity;
+          if (room <= 0) return;
+          const piece = t.length > room ? t.slice(0, room) : t;
+          sent += piece.length;
+          send({ type: 'token', text: piece });
         },
         ...params,
       });
@@ -308,6 +315,7 @@ async function generateReply({ baseMessages, send, signal, charName, allowRetry 
       send({ type: 'reset' });
       send({ type: 'notice', text: '模型想跳出角色，正在按你的设定重试…' });
       text = '';
+      sent = 0;
       messages.push({ role: 'assistant', content: part.text });
       messages.push({ role: 'user', content: RETRY_INSTRUCTIONS[Math.min(attempts - 1, RETRY_INSTRUCTIONS.length - 1)] });
       continue;
@@ -337,8 +345,10 @@ async function generateReply({ baseMessages, send, signal, charName, allowRetry 
     break;
   }
 
-  // 篇幅兜底：模型经常写两段就自己 stop。仅在没设字数上限、且用户主动要求长回复时补写。
-  while (maxChars <= 0 && minChars > 0 && !refused && text.trim().length < minChars && continuations < MAX_CONTINUE) {
+  // 篇幅兜底：模型经常写两段就自己 stop。设了字数上限时也要能用——否则
+  // 「上限 500 + 下限 380」会互相掐死，下限永远不触发（成年向卡片全靠这条撑密度）。
+  while (minChars > 0 && !refused && text.trim().length < minChars && continuations < MAX_CONTINUE
+    && (maxChars <= 0 || text.trim().length < maxChars)) {
     continuations += 1;
     send({ type: 'notice', text: '篇幅偏短，接着往下写…' });
     messages.push({ role: 'assistant', content: text });
@@ -432,7 +442,7 @@ export async function streamConversation({ character, conversationId, characterI
   ]);
   const adultStyle = getAdultStyle(getSetting);
   // 全局回复字数上限（0 = 不限）。默认 200：手机上长篇看着累。
-  const maxChars = Math.max(0, Math.min(4000, Number(getSetting('reply_max_chars', 200)) || 0));
+  const maxChars = Math.max(0, Math.min(4000, Number(getSetting('reply_max_chars', 300)) || 0));
   // 会话级人设优先，其次全局默认人设
   let persona = null;
   try { persona = personaOfConversation(conversation.id); } catch (error) { console.error('读取人设失败', error.message); }
